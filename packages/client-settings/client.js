@@ -187,6 +187,16 @@ window.__ModuleLoader__.load({
       voiceMasterToggle: '启用语音',
       voiceMicBody: '没有拿到麦克风，唤醒和语音输入都不会发生。球的其他功能照常。',
       voiceMicOpen: '打开「麦克风」设置',
+      inputDevice: '麦克风设备',
+      inputDeviceSystem: '跟随系统默认',
+      inputDeviceHint: '唤醒和语音输入都会使用这里选定的麦克风。插拔设备后列表会自动刷新。',
+      inputDeviceEmpty: '未检测到可用的录音设备。',
+      asrBackend: '识别方式',
+      asrBackendLocal: '插件本地 SenseVoice',
+      asrBackendOfficial: '官方语音识别',
+      asrOfficialHint: '调用 DeepSeek Harness 的官方语音识别服务，沿用官方设置里选择的识别器与账号。',
+      asrOfficialReady: '官方识别器：{provider}',
+      asrOfficialUnavailable: '官方语音识别不可用：{detail}',
       voiceOn: '已开启',
       voiceOff: '已关闭',
       unitSeconds: '{value} 秒',
@@ -224,6 +234,35 @@ window.__ModuleLoader__.load({
       ttsBackend: '播报方式',
       ttsBackendLocal: '本地模型',
       ttsBackendQwen: '千问',
+      ttsBackendMimo: 'MiMo',
+      ttsBackendCustom: '自定义接口',
+      ttsBackendOfficial: '官方语音合成',
+      mimoApiKey: '小米 MiMo API Key',
+      mimoApiKeyNote: 'MiMo 云端语音合成使用小米开放平台的 API Key，不是 DeepSeek API；密钥按插件原有方式保存在本机语音设置中。',
+      mimoApiKeyLink: '去小米 MiMo 开放平台获取 API Key',
+      mimoApiKeyHint: '留空时不播报。',
+      mimoVoice: '预置音色',
+      mimoContext: '风格指令（可选）',
+      mimoContextHint: '用自然语言描述语气或情绪，例如「用轻快活泼的语气播报」；内容不会被念出来。',
+      mimoBaseUrl: '接口地址（可选）',
+      mimoBaseUrlHint: '留空使用官方 https://api.xiaomimimo.com/v1；可改为兼容的中转地址。',
+      customTtsUrl: '接口地址',
+      customTtsUrlHint: 'OpenAI 兼容的 Base URL，例如 https://api.openai.com/v1，或完整的 /audio/speech 地址。',
+      customTtsApiKey: 'API Key（可选）',
+      customTtsApiKeyHint: '发送 Authorization: Bearer；不需要鉴权的本地服务可留空。',
+      customTtsModel: '模型名（可选）',
+      customTtsModelHint: '请求体里的 model 字段；留空则不发送。',
+      customTtsVoice: '音色',
+      customTtsVoiceHint: '请求体里的 voice 字段，例如 alloy、nova 或服务端自定义的音色名。',
+      customTtsFormat: '返回格式',
+      customTtsFormatWav: 'WAV',
+      customTtsFormatPcm: 'PCM 16 位',
+      customTtsFormatHint: '需要服务端返回单声道 16 位 PCM 音频；PCM 固定按 24 kHz 播放。',
+      officialTtsHint: '调用 DeepSeek Harness 的官方 textToSpeech 服务，沿用官方设置里的合成器与账号。',
+      officialTtsReady: '官方合成器：{provider} · {rate} Hz',
+      officialTtsUnavailable: '官方语音合成不可用：{detail}',
+      officialTtsVoice: '音色',
+      officialTtsVoiceAuto: '跟随官方设置',
       qwenApiKey: '阿里云百炼 API Key',
       qwenApiKeyNote: '云端 TTS 使用阿里云百炼的千问语音合成，不是 DeepSeek API。',
       qwenApiKeyLink: '去百炼控制台获取 API Key',
@@ -521,6 +560,16 @@ window.__ModuleLoader__.load({
       voiceMasterToggle: 'Enable voice',
       voiceMicBody: 'The microphone is not available, so wake word and voice input do not run. The rest of the ball still works.',
       voiceMicOpen: 'Open Microphone settings',
+      inputDevice: 'Microphone',
+      inputDeviceSystem: 'Follow system default',
+      inputDeviceHint: 'Wake word and voice input both use the microphone selected here. The list refreshes when devices are plugged or removed.',
+      inputDeviceEmpty: 'No recording device is available.',
+      asrBackend: 'Recognition',
+      asrBackendLocal: 'Plugin-local SenseVoice',
+      asrBackendOfficial: 'Official speech-to-text',
+      asrOfficialHint: 'Uses DeepSeek Harness\'s official speech-to-text service with the recognizer and account chosen in official settings.',
+      asrOfficialReady: 'Official recognizer: {provider}',
+      asrOfficialUnavailable: 'Official speech-to-text unavailable: {detail}',
       voiceOn: 'On',
       voiceOff: 'Off',
       unitSeconds: '{value} s',
@@ -558,6 +607,35 @@ window.__ModuleLoader__.load({
       ttsBackend: 'Speech backend',
       ttsBackendLocal: 'Local model',
       ttsBackendQwen: 'Qwen',
+      ttsBackendMimo: 'MiMo',
+      ttsBackendCustom: 'Custom endpoint',
+      ttsBackendOfficial: 'Official speech',
+      mimoApiKey: 'Xiaomi MiMo API key',
+      mimoApiKeyNote: 'MiMo cloud speech uses a Xiaomi MiMo Open Platform API key, not the DeepSeek API. The key is stored in the local voice settings like the existing Qwen key.',
+      mimoApiKeyLink: 'Get a MiMo API key',
+      mimoApiKeyHint: 'Nothing is spoken while this is empty.',
+      mimoVoice: 'Preset voice',
+      mimoContext: 'Style instruction (optional)',
+      mimoContextHint: 'Natural-language direction for tone or emotion, e.g. "speak brightly and cheerfully". Never read aloud.',
+      mimoBaseUrl: 'Endpoint (optional)',
+      mimoBaseUrlHint: 'Empty uses https://api.xiaomimimo.com/v1; set a compatible gateway here if needed.',
+      customTtsUrl: 'Endpoint URL',
+      customTtsUrlHint: 'An OpenAI-compatible base URL such as https://api.openai.com/v1, or the full /audio/speech URL.',
+      customTtsApiKey: 'API key (optional)',
+      customTtsApiKeyHint: 'Sent as Authorization: Bearer. Leave empty for local servers without authentication.',
+      customTtsModel: 'Model (optional)',
+      customTtsModelHint: 'The model field of the request body; omitted when blank.',
+      customTtsVoice: 'Voice',
+      customTtsVoiceHint: 'The voice field of the request body, e.g. alloy, nova or a server-specific voice name.',
+      customTtsFormat: 'Response format',
+      customTtsFormatWav: 'WAV',
+      customTtsFormatPcm: 'PCM 16-bit',
+      customTtsFormatHint: 'The server must return mono 16-bit PCM audio. Headerless PCM is played at 24 kHz.',
+      officialTtsHint: 'Uses DeepSeek Harness\'s official textToSpeech service with the synthesizer and account chosen in official settings.',
+      officialTtsReady: 'Official synthesizer: {provider} · {rate} Hz',
+      officialTtsUnavailable: 'Official speech synthesis unavailable: {detail}',
+      officialTtsVoice: 'Voice',
+      officialTtsVoiceAuto: 'Follow official setting',
       qwenApiKey: 'Alibaba Cloud Bailian API Key',
       qwenApiKeyNote: 'Cloud TTS uses Qwen on Alibaba Cloud Bailian, not the DeepSeek API.',
       qwenApiKeyLink: 'Get an API key in Bailian',
@@ -678,9 +756,10 @@ window.__ModuleLoader__.load({
     // The community GIF gallery behind the "more animations" tile. It is a plain
     // outbound link: the desktop shell hands http(s) window opens to the system
     // browser, and a page served in a browser just opens a tab.
-    const AVATAR_GALLERY_URL = 'https://dshgif.hicp.fun/'
+const AVATAR_GALLERY_URL = 'https://dshgif.hicp.fun/'
     /** Alibaba Cloud Bailian (DashScope) API-key page; the cloud TTS is Qwen, not DeepSeek. */
-    const BAILIAN_API_KEY_URL = 'https://bailian.console.aliyun.com/?apiKey=1#/api-key'
+const BAILIAN_API_KEY_URL = 'https://bailian.console.aliyun.com/?apiKey=1#/api-key'
+const MIMO_API_KEY_URL = 'https://platform.xiaomimimo.com/'
 
     /**
      * Upload cap, mirroring the host's MAX_AVATAR_BYTES. The check here is for the
@@ -2583,12 +2662,24 @@ window.__ModuleLoader__.load({
       wakeChunk: 8,
       wakeCooldownMs: 1500,
       wakeReply: '我在',
-      commandEnabled: true,
-      interjectKeyword: '大肥鱼',
+  commandEnabled: true,
+  asrBackend: 'local',
+  inputDeviceId: '',
+  interjectKeyword: '大肥鱼',
       dismissPhrases: ['你退下吧', '退下吧'],
       dismissReply: '好的，再见',
       ttsEnabled: true,
       ttsBackend: 'local',
+      mimoApiKey: '',
+      mimoVoice: '冰糖',
+      mimoContext: '',
+      mimoBaseUrl: 'https://api.xiaomimimo.com/v1',
+      customTtsUrl: '',
+      customTtsApiKey: '',
+      customTtsModel: '',
+      customTtsVoice: '',
+      customTtsFormat: 'wav',
+      officialTtsVoice: '',
       qwenApiKey: '',
       qwenVoice: 'Cherry',
       qwenSpeed: 1.4,
@@ -2612,12 +2703,24 @@ window.__ModuleLoader__.load({
         wakeChunk: item.wakeChunk === 16 ? 16 : 8,
         wakeCooldownMs: typeof item.wakeCooldownMs === 'number' ? item.wakeCooldownMs : VOICE_DEFAULTS.wakeCooldownMs,
         wakeReply: typeof item.wakeReply === 'string' ? item.wakeReply : VOICE_DEFAULTS.wakeReply,
-        commandEnabled: typeof item.commandEnabled === 'boolean' ? item.commandEnabled : VOICE_DEFAULTS.commandEnabled,
-        interjectKeyword: typeof item.interjectKeyword === 'string' ? item.interjectKeyword : VOICE_DEFAULTS.interjectKeyword,
+    commandEnabled: typeof item.commandEnabled === 'boolean' ? item.commandEnabled : VOICE_DEFAULTS.commandEnabled,
+    asrBackend: item.asrBackend === 'official' ? 'official' : 'local',
+    inputDeviceId: typeof item.inputDeviceId === 'string' ? item.inputDeviceId : VOICE_DEFAULTS.inputDeviceId,
+    interjectKeyword: typeof item.interjectKeyword === 'string' ? item.interjectKeyword : VOICE_DEFAULTS.interjectKeyword,
         dismissPhrases: Array.isArray(item.dismissPhrases) ? item.dismissPhrases : VOICE_DEFAULTS.dismissPhrases,
         dismissReply: typeof item.dismissReply === 'string' ? item.dismissReply : VOICE_DEFAULTS.dismissReply,
         ttsEnabled: typeof item.ttsEnabled === 'boolean' ? item.ttsEnabled : VOICE_DEFAULTS.ttsEnabled,
-        ttsBackend: item.ttsBackend === 'qwen' ? 'qwen' : 'local',
+        ttsBackend: item.ttsBackend === 'qwen' || item.ttsBackend === 'mimo' || item.ttsBackend === 'custom' || item.ttsBackend === 'official' ? item.ttsBackend : 'local',
+        mimoApiKey: typeof item.mimoApiKey === 'string' ? item.mimoApiKey : VOICE_DEFAULTS.mimoApiKey,
+        mimoVoice: typeof item.mimoVoice === 'string' && item.mimoVoice ? item.mimoVoice : VOICE_DEFAULTS.mimoVoice,
+        mimoContext: typeof item.mimoContext === 'string' ? item.mimoContext : VOICE_DEFAULTS.mimoContext,
+        mimoBaseUrl: typeof item.mimoBaseUrl === 'string' ? item.mimoBaseUrl : VOICE_DEFAULTS.mimoBaseUrl,
+        customTtsUrl: typeof item.customTtsUrl === 'string' ? item.customTtsUrl : VOICE_DEFAULTS.customTtsUrl,
+        customTtsApiKey: typeof item.customTtsApiKey === 'string' ? item.customTtsApiKey : VOICE_DEFAULTS.customTtsApiKey,
+        customTtsModel: typeof item.customTtsModel === 'string' ? item.customTtsModel : VOICE_DEFAULTS.customTtsModel,
+        customTtsVoice: typeof item.customTtsVoice === 'string' ? item.customTtsVoice : VOICE_DEFAULTS.customTtsVoice,
+        customTtsFormat: item.customTtsFormat === 'pcm' ? 'pcm' : 'wav',
+        officialTtsVoice: typeof item.officialTtsVoice === 'string' ? item.officialTtsVoice : VOICE_DEFAULTS.officialTtsVoice,
         qwenApiKey: typeof item.qwenApiKey === 'string' ? item.qwenApiKey : VOICE_DEFAULTS.qwenApiKey,
         qwenVoice: typeof item.qwenVoice === 'string' ? item.qwenVoice : VOICE_DEFAULTS.qwenVoice,
         qwenSpeed: typeof item.qwenSpeed === 'number' ? item.qwenSpeed : VOICE_DEFAULTS.qwenSpeed,
@@ -2646,8 +2749,9 @@ window.__ModuleLoader__.load({
     function voiceLocks(control, models, backend) {
       const missing = []
       if ((control === 'wake' || control === 'wake-reply') && !models.wake.present) missing.push('wake')
-      // Qwen does not use the local files: while it is selected those controls stay editable.
-      if (backend !== 'qwen'
+      // Only the local backend needs the downloaded model files; cloud/custom/official
+      // backends keep the speech controls editable without them.
+      if (backend === 'local'
         && (control === 'wake-reply' || control === 'dismiss-reply' || control === 'tts')
         && !models.tts.present) missing.push('tts')
       if (control === 'command' && !models.asr.present) missing.push('asr')
@@ -3097,6 +3201,78 @@ window.__ModuleLoader__.load({
             }, options)))
       }
 
+      /**
+       * MiMo preset voices. The host lists them; the fallback keeps the picker usable
+       * against an older host snapshot that predates MiMo support.
+       */
+      function mimoVoiceField() {
+        const listed = Array.isArray(snap.mimoVoices) && snap.mimoVoices.length > 0
+          ? snap.mimoVoices.filter((item) => item && typeof item.voice === 'string')
+          : [
+            { voice: '冰糖', label: '冰糖 · 女 · 活泼少女（中文）' },
+            { voice: '茉莉', label: '茉莉 · 女 · 知性女声（中文）' },
+            { voice: '苏打', label: '苏打 · 男 · 阳光少年（中文）' },
+            { voice: '白桦', label: '白桦 · 男 · 成熟男声（中文）' },
+            { voice: 'Mia', label: 'Mia · Female · Lively girl' },
+            { voice: 'Chloe', label: 'Chloe · Female · Sweet Dreamy' },
+            { voice: 'Milo', label: 'Milo · Male · Sunny boy' },
+            { voice: 'Dean', label: 'Dean · Male · Steady Gentle' },
+            { voice: 'mimo_default', label: 'MiMo 默认音色' },
+          ]
+        const current = String(shown('mimoVoice') ?? '冰糖')
+        const known = listed.some((item) => item.voice === current)
+        const options = listed.map((item) => h('option', { key: item.voice, value: item.voice }, item.label || item.voice))
+        if (!known) options.push(h('option', { key: 'current', value: current }, current))
+        return h('label', { className: 'dsh-orb-set-voice-field is-wide' },
+          h('span', { className: 'dsh-orb-set-voice-field-label' }, text.mimoVoice),
+          h('span', { className: 'dsh-orb-set-voice-select' },
+            h('select', {
+              className: 'dsh-orb-set-voice-input',
+              'aria-label': text.mimoVoice,
+              value: current,
+              onChange: (event) => {
+                const next = event.target.value
+                remember('mimoVoice', next)
+                save({ mimoVoice: next })
+              },
+            }, options)))
+      }
+
+      /**
+       * Microphone picker. The Host enumerates active capture endpoints with their
+       * stable device ids; an empty value keeps the system default. The list is
+       * refreshed by the settings poll while the voice card is open.
+       */
+      function inputDeviceField() {
+        const listed = Array.isArray(snap.voiceInputDevices) ? snap.voiceInputDevices : []
+        const current = String(shown('inputDeviceId') ?? '')
+        const known = listed.some((item) => item && item.id === current)
+        const options = [
+          h('option', { key: 'default', value: '' }, text.inputDeviceSystem),
+          ...listed.filter((item) => item && typeof item.id === 'string').map((item) => h('option', {
+            key: item.id,
+            value: item.id,
+          }, item.name || item.id)),
+        ]
+        // A saved device that is currently unplugged stays visible, so the choice is not
+        // silently lost when the list refreshes without it.
+        if (current !== '' && !known) options.push(h('option', { key: 'missing', value: current }, `${current}`))
+        return h('label', { className: 'dsh-orb-set-voice-field is-wide' },
+          h('span', { className: 'dsh-orb-set-voice-field-label' }, text.inputDevice),
+          h('span', { className: 'dsh-orb-set-voice-select' },
+            h('select', {
+              className: 'dsh-orb-set-voice-input',
+              'aria-label': text.inputDevice,
+              value: current,
+              onChange: (event) => {
+                const next = event.target.value
+                remember('inputDeviceId', next)
+                save({ inputDeviceId: next })
+              },
+            }, options)),
+          h('span', { className: 'dsh-orb-set-voice-field-hint' }, listed.length === 0 ? text.inputDeviceEmpty : text.inputDeviceHint))
+      }
+
       const sizeText = (bytes) => text.voiceSize.replaceAll('{size}', String(Math.round(bytes / (1024 * 1024))))
 
       function modelFooter(kind, label) {
@@ -3169,7 +3345,21 @@ window.__ModuleLoader__.load({
           }))
       }
 
-      const backend = shown('ttsBackend') === 'qwen' ? 'qwen' : 'local'
+      const rawBackend = shown('ttsBackend')
+      const backend = rawBackend === 'qwen' || rawBackend === 'mimo' || rawBackend === 'custom' || rawBackend === 'official' ? rawBackend : 'local'
+      const officialTts = snap.voiceOfficialTts && typeof snap.voiceOfficialTts === 'object' ? snap.voiceOfficialTts : null
+      const officialTtsText = officialTts
+        ? (officialTts.available && officialTts.ready
+          ? text.officialTtsReady.replaceAll('{provider}', `${officialTts.providerName || officialTts.providerId}${officialTts.location === 'cloud' ? ' · 云端' : ''}`).replaceAll('{rate}', String(officialTts.sampleRate || 24000))
+          : text.officialTtsUnavailable.replaceAll('{detail}', officialTts.detail || (officialTts.available ? officialTts.phase : '当前 DeepSeek Harness 没有启用官方语音合成服务')))
+        : text.officialTtsUnavailable.replaceAll('{detail}', '当前 DeepSeek Harness 没有启用官方语音合成服务')
+      const asrBackend = shown('asrBackend') === 'official' ? 'official' : 'local'
+      const official = snap.voiceOfficialAsr && typeof snap.voiceOfficialAsr === 'object' ? snap.voiceOfficialAsr : null
+      const officialText = official
+        ? (official.available && official.ready
+          ? text.asrOfficialReady.replaceAll('{provider}', `${official.providerName || official.providerId}${official.location === 'cloud' ? ' · 云端' : ''}`)
+          : text.asrOfficialUnavailable.replaceAll('{detail}', official.detail || (official.available ? official.phase : '当前 DeepSeek Harness 没有官方语音识别服务')))
+        : text.asrOfficialUnavailable.replaceAll('{detail}', '当前 DeepSeek Harness 没有官方语音识别服务')
       const wakeLocks = voiceLocks('wake', models, backend)
       const wakeReplyLocks = voiceLocks('wake-reply', models, backend)
       const commandLocks = voiceLocks('command', models, backend)
@@ -3250,10 +3440,17 @@ window.__ModuleLoader__.load({
       const commandPanel = voicePanel('command', text.commandTitle, text.commandDesc,
         panelSwitch(text.commandToggle, voice.commandEnabled === true, commandLocks, (enabled) => save({ commandEnabled: enabled })),
         h('div', { className: 'dsh-orb-set-voice-fields' },
+          segmentedField(text.asrBackend, [
+            { value: 'local', label: text.asrBackendLocal },
+            { value: 'official', label: text.asrBackendOfficial },
+          ], asrBackend, [], (next) => {
+            remember('asrBackend', next)
+            save({ asrBackend: next })
+          }, asrBackend === 'official' ? `${text.asrOfficialHint} ${officialText}` : text.asrOfficialHint, true),
           textInput(text.interjectKeyword, 'interjectKeyword', commandLocks, text.interjectHint),
           linesInput(text.dismissPhrases, 'dismissPhrases', commandLocks, text.dismissHint),
           textInput(text.dismissReply, 'dismissReply', dismissReplyLocks, null)),
-        modelFooter('asr', text.downloadAsr))
+        asrBackend === 'official' ? null : modelFooter('asr', text.downloadAsr))
 
       const ttsPanel = voicePanel('tts', text.ttsTitle, text.ttsDesc,
         panelSwitch(text.ttsToggle, voice.ttsEnabled === true, ttsLocks, (enabled) => save({ ttsEnabled: enabled })),
@@ -3261,6 +3458,9 @@ window.__ModuleLoader__.load({
           segmentedField(text.ttsBackend, [
             { value: 'local', label: text.ttsBackendLocal },
             { value: 'qwen', label: text.ttsBackendQwen },
+            { value: 'mimo', label: text.ttsBackendMimo },
+            { value: 'custom', label: text.ttsBackendCustom },
+            { value: 'official', label: text.ttsBackendOfficial },
           ], backend, [], (next) => {
             remember('ttsBackend', next)
             save({ ttsBackend: next })
@@ -3275,7 +3475,16 @@ window.__ModuleLoader__.load({
             format: (value) => `${Math.round(value)}%`,
             hint: text.ttsVolumeHint,
           }),
-          backend === 'qwen'
+          backend === 'local'
+            ? rangeField(text.ttsSpeed, 'ttsSpeed', ttsLocks, {
+              min: 1,
+              max: 3,
+              step: 0.1,
+              fallback: 1.5,
+              format: (value) => `${value.toFixed(1)}×`,
+              hint: text.ttsSpeedHint,
+            })
+            : backend === 'qwen'
             ? rangeField(text.qwenSpeed, 'qwenSpeed', [], {
               min: 0.5,
               max: 2,
@@ -3284,14 +3493,7 @@ window.__ModuleLoader__.load({
               format: (value) => `${value.toFixed(1)}×`,
               hint: text.qwenSpeedHint,
             })
-            : rangeField(text.ttsSpeed, 'ttsSpeed', ttsLocks, {
-              min: 1,
-              max: 3,
-              step: 0.1,
-              fallback: 1.5,
-              format: (value) => `${value.toFixed(1)}×`,
-              hint: text.ttsSpeedHint,
-            }),
+            : null,
           textInput(text.questionPrompt, 'questionPrompt', ttsLocks, text.questionPromptHint),
           backend === 'qwen'
             ? textInput(text.qwenApiKey, 'qwenApiKey', [], String(shown('qwenApiKey') ?? '').trim() === '' ? text.qwenApiKeyHint : null, {
@@ -3307,8 +3509,74 @@ window.__ModuleLoader__.load({
                 }, text.qwenApiKeyLink)),
             })
             : null,
-          backend === 'qwen' ? qwenVoiceField() : null),
-        // Qwen has no local files; its footer (status + download) belongs to the local backend only.
+          backend === 'qwen' ? qwenVoiceField() : null,
+          backend === 'mimo'
+            ? textInput(text.mimoApiKey, 'mimoApiKey', [], String(shown('mimoApiKey') ?? '').trim() === '' ? text.mimoApiKeyHint : null, {
+              secret: true,
+              note: h('span', { className: 'dsh-orb-set-voice-field-hint' },
+                text.mimoApiKeyNote,
+                ' ',
+                h('a', {
+                  className: 'dsh-orb-set-voice-link',
+                  href: MIMO_API_KEY_URL,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                }, text.mimoApiKeyLink)),
+            })
+            : null,
+          backend === 'mimo' ? mimoVoiceField() : null,
+          backend === 'mimo'
+            ? textInput(text.mimoContext, 'mimoContext', [], text.mimoContextHint)
+            : null,
+          backend === 'mimo'
+            ? textInput(text.mimoBaseUrl, 'mimoBaseUrl', [], text.mimoBaseUrlHint)
+            : null,
+          backend === 'custom'
+            ? textInput(text.customTtsUrl, 'customTtsUrl', [], text.customTtsUrlHint)
+            : null,
+          backend === 'custom'
+            ? textInput(text.customTtsApiKey, 'customTtsApiKey', [], text.customTtsApiKeyHint, { secret: true })
+            : null,
+          backend === 'custom'
+            ? textInput(text.customTtsModel, 'customTtsModel', [], text.customTtsModelHint)
+            : null,
+          backend === 'custom'
+            ? textInput(text.customTtsVoice, 'customTtsVoice', [], text.customTtsVoiceHint)
+            : null,
+          backend === 'custom'
+            ? segmentedField(text.customTtsFormat, [
+              { value: 'wav', label: text.customTtsFormatWav },
+              { value: 'pcm', label: text.customTtsFormatPcm },
+            ], shown('customTtsFormat') === 'pcm' ? 'pcm' : 'wav', [], (next) => {
+              remember('customTtsFormat', next)
+              save({ customTtsFormat: next })
+            }, text.customTtsFormatHint, true)
+            : null,
+          backend === 'official'
+            ? h('div', { className: 'dsh-orb-set-voice-fields' },
+              h('span', { className: 'dsh-orb-set-voice-field-hint' }, `${text.officialTtsHint} ${officialTtsText}`))
+            : null,
+          backend === 'official'
+            ? (Array.isArray(officialTts?.voices) && officialTts.voices.length > 1
+              ? h('label', { className: 'dsh-orb-set-voice-field is-wide' },
+                h('span', { className: 'dsh-orb-set-voice-field-label' }, text.officialTtsVoice),
+                h('span', { className: 'dsh-orb-set-voice-select' },
+                  h('select', {
+                    className: 'dsh-orb-set-voice-input',
+                    'aria-label': text.officialTtsVoice,
+                    value: String(shown('officialTtsVoice') ?? ''),
+                    onChange: (event) => {
+                      const next = event.target.value
+                      remember('officialTtsVoice', next)
+                      save({ officialTtsVoice: next })
+                    },
+                  }, [
+                    h('option', { key: 'auto', value: '' }, text.officialTtsVoiceAuto),
+                    ...officialTts.voices.map((item) => h('option', { key: item.id, value: item.id }, item.label || item.id)),
+                  ])))
+              : null)
+            : null),
+        // Only the local backend owns model files; its footer (status + download) belongs there.
         backend === 'local' ? modelFooter('tts', text.downloadTts) : null)
 
       // The master switch is the whole card's gate. Off hides every column, but the three
@@ -3337,6 +3605,7 @@ window.__ModuleLoader__.load({
               className: 'dsh-orb-set-button dsh-orb-set-voice-action',
               onClick: () => { void mutate('/.dsh-orb/voice/mic', {}) },
             }, text.voiceMicOpen)) : null,
+          inputDeviceField(),
           wakePanel,
           commandPanel,
           ttsPanel,

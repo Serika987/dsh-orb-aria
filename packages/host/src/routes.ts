@@ -28,6 +28,10 @@ import { selectionRuntimeAvailable } from '@dsh-orb/native-selection'
 import { absentVoiceModels, type VoiceModelKind, type VoiceModels } from '@dsh-orb/voice/manifest'
 import { qwenVoiceViews, type QwenVoiceView } from '@dsh-orb/voice/qwen'
 import { type VoiceSettings } from '@dsh-orb/voice/settings'
+import type { OfficialAsrView } from './official-asr.ts'
+import type { OfficialTtsView } from './official-tts.ts'
+import type { InputDeviceView } from './input-devices.ts'
+import { MIMO_DEFAULT_BASE_URL, mimoVoiceViews, type MimoVoiceView } from '@dsh-orb/voice/mimo'
 import { defaultAvatarPath } from './helper-path.ts'
 import { meshErrorBody, MeshRequestError, resolveMeshService, type MeshService } from './mesh.ts'
 import { isTccRight, openMicrophoneSettings, type TccMonitor, type TccStatus } from './tcc.ts'
@@ -158,6 +162,12 @@ export interface OrbControl {
   applyVoiceSettings?(): Promise<void> | void
   /** Null until the voice child reports. False means the microphone did not open. */
   voiceMic?(): boolean | null
+  /** The official speechToText service state, when the Host mounts one. */
+  voiceOfficialAsr?(): OfficialAsrView
+  /** Active capture endpoints for the microphone picker. */
+  voiceInputDevices?(): readonly InputDeviceView[] | Promise<readonly InputDeviceView[]>
+  /** The official textToSpeech service state, when the Host mounts one. */
+  voiceOfficialTts?(): OfficialTtsView
 }
 
 interface RouteDeps {
@@ -819,6 +829,11 @@ async function snapshot(deps: RouteDeps, voice: VoiceSettings = deps.store.voice
   /** The voice list the Qwen picker renders; the page never keeps its own copy. */
   qwenVoices: QwenVoiceView[]
   voiceMic: boolean | null
+  voiceOfficialAsr: OfficialAsrView
+  voiceInputDevices: readonly InputDeviceView[]
+  voiceOfficialTts: OfficialTtsView
+  /** MiMo preset voices for the settings picker. */
+  mimoVoices: readonly MimoVoiceView[]
   avatarUrl: string
   avatarPresetId: string | null
   avatarPresets: { id: string; url: string }[]
@@ -852,6 +867,10 @@ async function snapshot(deps: RouteDeps, voice: VoiceSettings = deps.store.voice
     voiceModels: deps.control.voiceModels?.() ?? absentVoiceModels(),
     qwenVoices: qwenVoiceViews(),
     voiceMic: deps.control.voiceMic?.() ?? null,
+    voiceOfficialAsr: deps.control.voiceOfficialAsr?.() ?? { available: false, providerId: '', providerName: '', location: '', language: 'auto', phase: 'unavailable', ready: false, detail: '当前 DeepSeek Harness 没有官方语音识别服务', providers: [] },
+    voiceInputDevices: await deps.control.voiceInputDevices?.() ?? [],
+    voiceOfficialTts: deps.control.voiceOfficialTts?.() ?? { available: false, providerId: '', providerName: '', location: '', phase: 'unavailable', ready: false, detail: '当前 DeepSeek Harness 没有启用官方语音合成服务', sampleRate: 0, maxCharacters: 0, voice: '', voices: [] },
+    mimoVoices: mimoVoiceViews(),
     avatarUrl: `${PREFIX}/avatar?v=${version}`,
     avatarPresetId: selection.kind === 'preset' ? selection.id : null,
     // No version on the gallery URLs: the files are the same on every render, and a

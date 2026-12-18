@@ -4,10 +4,11 @@
  */
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import type { Appearance, ThemePreference } from './appearance.ts'
@@ -33,9 +34,12 @@ import { moveToOsTrash, osTrashAvailable } from './os-trash.ts'
 import { refreshModelFallback } from './model-defaults.ts'
 import { openMainWindow } from './open-main.ts'
 import { isDesktopHost, isTccRight, TccMonitor, type TccRight, type TccStatus } from './tcc.ts'
-import { openVoiceChild, VoiceController } from './voice.ts'
+import { openVoiceChild, VoiceController, type InputDeviceInfo } from './voice.ts'
 import { officialAsrFrom, VoiceDownloads } from './voice-download.ts'
-import { voicePresence } from './voice-models.ts'
+import { vadPresent, voicePresence } from './voice-models.ts'
+import { officialAsrView, officialSpeech, transcribeOfficial } from './official-asr.ts'
+import { officialTts, officialTtsView, synthesizeOfficial } from './official-tts.ts'
+import { listInputDevices } from './input-devices.ts'
 import {
   defaultWorkspaceDirectory,
   isAgentModelSelection,
@@ -646,10 +650,16 @@ export class OrbRuntime {
     })
     this.voice = new VoiceController({
       settings: () => this.store.voice(),
-      presence: () => voicePresence({
-        kws: dshHomePath('dsh-orb', 'voice', 'kws'),
-        asr: dshHomePath('speech-to-text', 'sensevoice'),
-        tts: dshHomePath('dsh-orb', 'voice', 'tts'),
+      presence: () => ({
+        ...voicePresence({
+          kws: dshHomePath('dsh-orb', 'voice', 'kws'),
+          asr: dshHomePath('speech-to-text', 'sensevoice'),
+          tts: dshHomePath('dsh-orb', 'voice', 'tts'),
+        }),
+        official: officialSpeech(this.ctx.get('speechToText')) !== undefined,
+        vad: vadPresent(dshHomePath('speech-to-text', 'sensevoice')),
+        officialTts: officialTts(this.ctx.get('textToSpeech')) !== undefined,
+        officialTtsReady: officialTtsView(this.ctx.get('textToSpeech')).ready,
       }),
       now: () => Date.now(),
       paths: () => ({
@@ -662,6 +672,8 @@ export class OrbRuntime {
       send: (message) => this.broadcast(message),
       open: () => openVoiceChild(),
       interject: (text) => { void this.onInterject(text) },
+      transcribeOfficial: (samples, signal) => transcribeOfficial(this.ctx.get('speechToText'), samples, signal),
+      synthesizeOfficial: (text, voice, signal, onAudio) => synthesizeOfficial(this.ctx.get('textToSpeech'), text, voice || undefined, signal, onAudio),
       stopTurn: () => {
         if (!this.turnRunning) return
         const epoch = this.turnEpoch
@@ -673,6 +685,14 @@ export class OrbRuntime {
       asr: dshHomePath('speech-to-text', 'sensevoice'),
       tts: dshHomePath('dsh-orb', 'voice', 'tts'),
     }), undefined, () => { this.voice.applySettings() }, () => officialAsrFrom(this.ctx.get('speechToText')))
+    try {
+      if (existsSync(join(tmpdir(), 'dsh-orb-voice-debug.on'))) {
+        const view = this.voiceOfficialAsr()
+        appendFileSync(join(tmpdir(), 'dsh-orb-voice-debug.log'), `${new Date().toISOString()} host official-asr ${JSON.stringify({ available: view.available, provider: view.providerId, phase: view.phase, ready: view.ready, detail: view.detail })}\n`)
+        const ttsView = this.voiceOfficialTts()
+        appendFileSync(join(tmpdir(), 'dsh-orb-voice-debug.log'), `${new Date().toISOString()} host official-tts ${JSON.stringify({ available: ttsView.available, provider: ttsView.providerId, phase: ttsView.phase, ready: ttsView.ready, sampleRate: ttsView.sampleRate, detail: ttsView.detail })}\n`)
+      }
+    } catch { /* diagnostics must never block startup */ }
     this.listenAssistantStream()
   }
 
@@ -790,6 +810,25 @@ export class OrbRuntime {
   /** Null until the voice child has reported whether the microphone opened. */
   voiceMic(): boolean | null {
     return this.voice.microphone()
+  }
+
+  /** The official recognizer the orb will delegate to when asrBackend is 'official'. */
+  voiceOfficialAsr() {
+    return officialAsrView(this.ctx.get('speechToText'))
+  }
+
+  /** The official synthesizer the orb will delegate to when ttsBackend is 'official'. */
+  voiceOfficialTts() {
+    return officialTtsView(this.ctx.get('textToSpeech'))
+  }
+
+  /** Active capture endpoints the settings page offers for the microphone picker. */
+  async voiceInputDevices(): Promise<readonly InputDeviceInfo[]> {
+    // Prefer the child's own enumeration: in the installed bundle node-cpal lives in
+    // dsh-orb/node_modules and only the voice child can load it reliably.
+    const fromChild = await this.voice.inputDevices()
+    if (fromChild.length > 0) return fromChild
+    return listInputDevices()
   }
 
   /** Short code the settings page can show after the helper gives up. */

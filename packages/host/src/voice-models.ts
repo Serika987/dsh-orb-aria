@@ -51,6 +51,16 @@ export function voicePresence(paths: { kws: string, asr: string, tts: string }):
   }
 }
 
+/** The Silero VAD file alone: enough to cut phrases for the official recognizer. */
+export function vadPresent(root: string): boolean {
+  return sameSize(join(root, 'models/silero/silero_vad.onnx'), 1_807_522)
+}
+
+/**
+ * The official recognizer can run without the plugin's own SenseVoice weights: the
+ * official provider owns its model or cloud call, and the plugin only needs VAD.
+ */
+
 function sameSize(file: string, bytes: number): boolean {
   try {
     return statSync(file).size === bytes

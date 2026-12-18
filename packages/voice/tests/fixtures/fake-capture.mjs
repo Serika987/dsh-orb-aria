@@ -5,10 +5,12 @@
  * `pid <n>` log line. FAKE_CAPTURE=denied exits 3. FAKE_CAPTURE=silent never
  * sends ready. FAKE_PCM is paced out after ready, then one second of silence.
  */
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 process.stderr.write(`pid ${process.pid}\n`)
+const argsLog = process.env.DSH_ORB_CAPTURE_ARGS_LOG
+if (argsLog) appendFileSync(argsLog, `${JSON.stringify(process.argv.slice(2))}\n`)
 createInterface({ input: process.stdin }).on('close', () => process.exit(0))
 
 const mode = process.env.FAKE_CAPTURE ?? ''

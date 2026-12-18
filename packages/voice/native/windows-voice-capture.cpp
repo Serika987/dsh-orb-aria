@@ -1,4 +1,4 @@
-﻿// Windows microphone capture with WASAPI loopback and WebRTC AEC3.
+// Windows microphone capture with WASAPI loopback and WebRTC AEC3.
 // stdout is 16 kHz mono Float32. stderr is one JSON event per line.
 // stdin EOF stops the streams and exits 0.
 //
@@ -391,10 +391,18 @@ void alignAndProcess(webrtc::AudioProcessing* processor, const Frame& microphone
   fflush(stdout);
 }
 
-Streams openStreams(IMMDeviceEnumerator* enumerator) {
+Streams openStreams(IMMDeviceEnumerator* enumerator, const std::wstring& deviceId) {
   Streams streams;
-  HRESULT inputHr = enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, streams.inputDevice.put());
-  if (FAILED(inputHr)) fail(classify(inputHr), "no default microphone");
+  HRESULT inputHr;
+  if (!deviceId.empty()) {
+    // The user pinned a capture endpoint. GetDevice resolves the exact endpoint id
+    // (the "wasapi:" prefix used by CPAL is stripped before this call).
+    inputHr = enumerator->GetDevice(deviceId.c_str(), streams.inputDevice.put());
+    if (FAILED(inputHr)) fail(Failure::Missing, "the selected microphone is not available");
+  } else {
+    inputHr = enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, streams.inputDevice.put());
+    if (FAILED(inputHr)) fail(classify(inputHr), "no default microphone");
+  }
   HRESULT outputHr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, streams.outputDevice.put());
   if (FAILED(outputHr)) fail(classify(outputHr), "no default speaker");
   streams.inputName = deviceName(streams.inputDevice.pointer);
@@ -427,7 +435,18 @@ Streams openStreams(IMMDeviceEnumerator* enumerator) {
 
 }  // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  std::wstring deviceId;
+  for (int i = 1; i < argc; ++i) {
+    if (wcscmp(argv[i], L"--device") == 0 && i + 1 < argc) {
+      deviceId = argv[++i];
+    } else if (wcsncmp(argv[i], L"--device=", 9) == 0) {
+      deviceId = argv[i] + 9;
+    }
+  }
+  // CPAL names WASAPI endpoints `wasapi:{...}`; MMDevAPI wants just the `{...}` part.
+  if (deviceId.rfind(L"wasapi:", 0) == 0) deviceId = deviceId.substr(7);
+
   if (_setmode(_fileno(stdout), _O_BINARY) == -1) fail(Failure::Failed, "stdout could not be switched to binary");
   HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(com)) fail(Failure::Failed, "COM did not start");
@@ -464,7 +483,7 @@ int wmain() {
   const int64_t frameStep = qpcHz / 100;
 
   auto processor = makeProcessor();
-  Streams streams = openStreams(enumerator.pointer);
+  Streams streams = openStreams(enumerator.pointer, deviceId);
   emitReady(streams.inputName, streams.outputName);
 
   std::deque<Frame> microphoneFrames;
@@ -491,7 +510,7 @@ int wmain() {
       reference = 0;
       streams.close();
       processor = makeProcessor();
-      streams = openStreams(enumerator.pointer);
+      streams = openStreams(enumerator.pointer, deviceId);
       waits[2] = streams.microphoneEvent;
       waits[3] = streams.loopbackEvent;
       waits[4] = streams.silenceEvent;

@@ -7,6 +7,7 @@
   "exports": {
     "./settings": "./src/settings.ts",
     "./qwen": "./src/qwen.ts",
+    "./mimo": "./src/mimo.ts",
     "./manifest": "./src/manifest.ts",
     "./listen": "./src/listen.ts",
     "./queue": "./src/queue.ts",

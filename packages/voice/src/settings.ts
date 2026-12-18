@@ -11,8 +11,10 @@ import {
   isQwenVoice,
 } from './qwen.ts'
 import { clampTtsVolume, DEFAULT_TTS_VOLUME } from './volume.ts'
+import { DEFAULT_MIMO_VOICE, isMimoVoice, MIMO_DEFAULT_BASE_URL } from './mimo.ts'
 
-export type TtsBackend = 'local' | 'qwen'
+export type TtsBackend = 'local' | 'qwen' | 'mimo' | 'custom' | 'official'
+export type AsrBackend = 'local' | 'official'
 
 export interface VoiceSettings {
   /**
@@ -35,6 +37,14 @@ export interface VoiceSettings {
   /** Spoken after a wake. Empty means silence. */
   wakeReply: string
   commandEnabled: boolean
+  /**
+   * Which recognizer turns a command segment into text. 'local' runs the plugin's own
+   * SenseVoice worker; 'official' asks DeepSeek Harness's speechToText service (the same
+   * one the official voice input uses). Missing in old files means 'local'.
+   */
+  asrBackend: AsrBackend
+  /** Capture device id; empty means the system default input device. */
+  inputDeviceId: string
   /** 执行和正文播报期间，整句带出这个词就算插话。空字符串表示执行和播报期间不听。 */
   interjectKeyword: string
   /** Whole-utterance dismiss phrases. Empty means dismiss is off. */
@@ -44,6 +54,23 @@ export interface VoiceSettings {
   ttsEnabled: boolean
   /** 播报用本地模型还是千问。出厂本地。 */
   ttsBackend: TtsBackend
+  /** Xiaomi MiMo API Key. Same plain profile storage as qwenApiKey; blank means not configured. */
+  mimoApiKey: string
+  /** MiMo preset voice (冰糖/茉莉/苏打/白桦/Mia/Chloe/Milo/Dean). */
+  mimoVoice: string
+  /** Optional natural-language style instruction for MiMo's user message; empty means none. */
+  mimoContext: string
+  /** MiMo endpoint; empty means https://api.xiaomimimo.com/v1. */
+  mimoBaseUrl: string
+  /** OpenAI-compatible custom endpoint (POST {baseUrl}/audio/speech). */
+  customTtsUrl: string
+  customTtsApiKey: string
+  customTtsModel: string
+  customTtsVoice: string
+  /** Response format requested from the custom endpoint: wav (default) or headerless pcm16le. */
+  customTtsFormat: string
+  /** Voice id for the official textToSpeech provider; empty lets the official selection decide. */
+  officialTtsVoice: string
   /** 手填的阿里云百炼 Key。空字符串表示没填；前后空白不算已填。 */
   qwenApiKey: string
   /** 千问音色，存 voice 原文（区分大小写，内部空格保留）。出厂 Cherry。 */
@@ -71,11 +98,23 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   wakeCooldownMs: 1500,
   wakeReply: '我在呢',
   commandEnabled: true,
+  asrBackend: 'local',
+  inputDeviceId: '',
   interjectKeyword: '大肥鱼',
   dismissPhrases: ['你退下吧', '退下吧', '退一下吧'],
   dismissReply: '好的，再见',
   ttsEnabled: true,
   ttsBackend: 'local',
+  mimoApiKey: '',
+  mimoVoice: DEFAULT_MIMO_VOICE,
+  mimoContext: '',
+  mimoBaseUrl: MIMO_DEFAULT_BASE_URL,
+  customTtsUrl: '',
+  customTtsApiKey: '',
+  customTtsModel: '',
+  customTtsVoice: '',
+  customTtsFormat: 'wav',
+  officialTtsVoice: '',
   qwenApiKey: '',
   qwenVoice: DEFAULT_QWEN_VOICE,
   qwenSpeed: DEFAULT_QWEN_SPEED,
@@ -100,11 +139,19 @@ export function hasWakeWord(words: readonly string[]): boolean {
  * The TTS switch is user intent; readiness is the selected backend's own requirement.
  */
 export function ttsReady(
-  settings: Pick<VoiceSettings, 'ttsEnabled' | 'ttsBackend' | 'qwenApiKey'>,
+  settings: Pick<VoiceSettings, 'ttsEnabled' | 'ttsBackend' | 'qwenApiKey'>
+    & Partial<Pick<VoiceSettings, 'mimoApiKey' | 'mimoVoice' | 'customTtsUrl' | 'customTtsVoice' | 'customTtsModel'>>,
   localTtsPresent: boolean,
+  officialTtsReady = false,
 ): boolean {
   if (!settings.ttsEnabled) return false
-  return settings.ttsBackend === 'qwen' ? settings.qwenApiKey.trim() !== '' : localTtsPresent
+  switch (settings.ttsBackend) {
+    case 'qwen': return settings.qwenApiKey.trim() !== ''
+    case 'mimo': return (settings.mimoApiKey ?? '').trim() !== '' && isMimoVoice(settings.mimoVoice ?? '')
+    case 'custom': return (settings.customTtsUrl ?? '').trim() !== '' && (settings.customTtsVoice ?? '').trim() !== ''
+    case 'official': return officialTtsReady
+    default: return localTtsPresent
+  }
 }
 
 /** A voice file written before the master switch existed belongs to someone who configured voice. */
@@ -126,11 +173,23 @@ export function parseVoiceSettings(value: unknown, options: ParseVoiceOptions = 
     wakeCooldownMs: numberIn(item.wakeCooldownMs, 500, 5000, DEFAULT_VOICE_SETTINGS.wakeCooldownMs, 0),
     wakeReply: text(item.wakeReply, DEFAULT_VOICE_SETTINGS.wakeReply, REPLY_CHARS),
     commandEnabled: flag(item.commandEnabled, DEFAULT_VOICE_SETTINGS.commandEnabled),
+    asrBackend: item.asrBackend === 'official' ? 'official' : 'local',
+    inputDeviceId: deviceId(item.inputDeviceId),
     interjectKeyword: text(item.interjectKeyword, DEFAULT_VOICE_SETTINGS.interjectKeyword, PHRASE_CHARS),
     dismissPhrases: phrases(item.dismissPhrases, DEFAULT_VOICE_SETTINGS.dismissPhrases),
     dismissReply: text(item.dismissReply, DEFAULT_VOICE_SETTINGS.dismissReply, REPLY_CHARS),
     ttsEnabled: flag(item.ttsEnabled, DEFAULT_VOICE_SETTINGS.ttsEnabled),
-    ttsBackend: item.ttsBackend === 'qwen' ? 'qwen' : 'local',
+    ttsBackend: ttsBackend(item.ttsBackend),
+    mimoApiKey: secret(item.mimoApiKey),
+    mimoVoice: mimoVoiceName(item.mimoVoice),
+    mimoContext: text(item.mimoContext, DEFAULT_VOICE_SETTINGS.mimoContext, 400),
+    mimoBaseUrl: url(item.mimoBaseUrl, DEFAULT_VOICE_SETTINGS.mimoBaseUrl),
+    customTtsUrl: url(item.customTtsUrl, ''),
+    customTtsApiKey: secret(item.customTtsApiKey),
+    customTtsModel: text(item.customTtsModel, '', 120),
+    customTtsVoice: text(item.customTtsVoice, '', 120),
+    customTtsFormat: item.customTtsFormat === 'pcm' ? 'pcm' : 'wav',
+    officialTtsVoice: text(item.officialTtsVoice, '', 120),
     qwenApiKey: secret(item.qwenApiKey),
     qwenVoice: voiceName(item.qwenVoice),
     qwenSpeed: typeof item.qwenSpeed === 'number' ? clampQwenSpeed(item.qwenSpeed) : DEFAULT_QWEN_SPEED,
@@ -168,11 +227,41 @@ function secret(value: unknown): string {
   return value.trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, SECRET_CHARS)
 }
 
+/** A capture device id is an opaque WASAPI/CPAL string. Keep it verbatim, minus control characters. */
+function deviceId(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value.trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 300)
+}
+
 /** Only a catalogue voice is stored; anything else falls back to the factory voice. */
 function voiceName(value: unknown): string {
   if (typeof value !== 'string') return DEFAULT_QWEN_VOICE
   const trimmed = value.trim()
   return isQwenVoice(trimmed) ? trimmed : DEFAULT_QWEN_VOICE
+}
+
+function ttsBackend(value: unknown): TtsBackend {
+  return value === 'qwen' || value === 'mimo' || value === 'custom' || value === 'official' ? value : 'local'
+}
+
+/** Only the MiMo preset catalogue is accepted; anything else falls back to the factory voice. */
+function mimoVoiceName(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_MIMO_VOICE
+  const trimmed = value.trim()
+  return isMimoVoice(trimmed) ? trimmed : DEFAULT_MIMO_VOICE
+}
+
+/** An http(s) endpoint. An empty value keeps the given fallback; anything else that is not a URL is dropped. */
+function url(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 400)
+  if (trimmed === '') return fallback
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : fallback
+  } catch {
+    return fallback
+  }
 }
 
 function phrases(value: unknown, fallback: readonly string[]): string[] {

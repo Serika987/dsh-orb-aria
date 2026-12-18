@@ -17,7 +17,7 @@ export type CaptureFailure = 'mic-denied' | 'no-device' | 'unavailable' | 'faile
 
 export interface CaptureHandlers {
   onPcm(samples: Float32Array): void
-  onReady(info: { aec: boolean }): void
+  onReady(info: { aec: boolean, device?: string }): void
   onFailure(reason: CaptureFailure, detail: string): void
 }
 
@@ -51,11 +51,16 @@ export class NativeCapture implements CaptureSource {
   private settled = false
   private reportedError = false
 
-  constructor(private readonly binary: string) {}
+  constructor(private readonly binary: string, private readonly deviceId = '') {}
 
   start(handlers: CaptureHandlers): void {
     const script = /\.(?:mjs|cjs|js)$/.test(this.binary)
-    const child = spawn(script ? process.execPath : this.binary, script ? [this.binary] : [], {
+    // The native helper reads `--device <id>` from argv. An empty id keeps its old
+    // behaviour: the system default capture endpoint. Test scripts (fake-capture)
+    // ignore argv.
+    const deviceArgs = this.deviceId ? ['--device', this.deviceId] : []
+    const args = script ? [this.binary, ...deviceArgs] : deviceArgs
+    const child = spawn(script ? process.execPath : this.binary, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.child = child
@@ -76,7 +81,7 @@ export class NativeCapture implements CaptureSource {
     })
     const lines = createInterface({ input: child.stderr })
     lines.on('line', (line) => {
-      let message: { event?: string, aec?: unknown, code?: unknown, message?: unknown }
+      let message: { event?: string, aec?: unknown, code?: unknown, message?: unknown, input?: unknown }
       try {
         message = JSON.parse(line) as typeof message
       } catch {
@@ -87,7 +92,7 @@ export class NativeCapture implements CaptureSource {
         if (this.settled) return
         if (this.timer) clearTimeout(this.timer)
         this.timer = undefined
-        handlers.onReady({ aec: message.aec === true })
+        handlers.onReady({ aec: message.aec === true, ...(typeof message.input === 'string' ? { device: message.input } : {}) })
         return
       }
       if (message.event === 'error') {
@@ -132,16 +137,33 @@ export class CpalCapture implements CaptureSource {
   private stream: { close(): void, play(): void } | undefined
   private closed = false
 
-  constructor(private readonly native: CpalNative) {}
+  constructor(private readonly native: CpalNative, private readonly deviceId = '') {}
 
   start(handlers: CaptureHandlers): void {
     try {
       const { cpal, sherpa } = this.native
-      const device = cpal.defaultHost().defaultInputDevice()
+      const host = cpal.defaultHost()
+      // A configured device id is matched against the host's own device list (CPAL ids
+      // look like `wasapi:{0.0.1.00000000}.{guid}`). If it is gone, fall back to the
+      // default input rather than leaving the user without a microphone.
+      let device: any
+      if (this.deviceId) {
+        try { device = host.deviceById?.(this.deviceId) ?? undefined } catch { device = undefined }
+        if (!device) {
+          for (const candidate of host.inputDevices()) {
+            let id = ''
+            try { id = String(candidate.id()) } catch { /* unreadable id is not a match */ }
+            if (id === this.deviceId) { device = candidate; break }
+          }
+        }
+      }
+      if (!device) device = host.defaultInputDevice()
       if (!device) {
         handlers.onFailure('no-device', 'no input device')
         return
       }
+      let deviceName: string | undefined
+      try { deviceName = String(device.description().name()) } catch { deviceName = undefined }
       const capture = pickCapture(cpal, device)
       const resampler = capture.needsResample ? new sherpa.LinearResampler(capture.rate, TARGET_RATE) : undefined
       const stream = device.buildInputStream(
@@ -162,7 +184,7 @@ export class CpalCapture implements CaptureSource {
           handlers.onFailure('failed', message)
         },
       )
-      handlers.onReady({ aec: false })
+      handlers.onReady({ aec: false, ...(deviceName ? { device: deviceName } : {}) })
       stream.play()
       this.stream = stream
     } catch (error) {

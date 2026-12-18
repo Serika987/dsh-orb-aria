@@ -1699,6 +1699,123 @@ describe('settings section', () => {
     assert.equal(find(dialog, (node) => node.children?.includes('要下载 TTS 模型。')).length, 1)
   })
 
+  it('offers MiMo preset voices and saves the key, voice, style and endpoint', async () => {
+    const { mimoVoiceViews } = await import(pathToFileURL(join(root, 'packages/voice/src/mimo.ts')).href)
+    const page = loadSection()
+    page.snapshot.voiceModels = readyVoiceModels()
+    page.snapshot.mimoVoices = mimoVoiceViews()
+    page.snapshot.voice = { ...page.snapshot.voice, ttsEnabled: true, ttsBackend: 'mimo' }
+    let view = page.render()
+    await page.flush()
+    view = page.render()
+    const panel = ttsPanel(view)
+    assert.ok(panel, 'tts panel is rendered')
+    const voice = find(panel, (node) => node.type === 'select' && node.props?.['aria-label'] === '预置音色')[0]
+    assert.ok(voice, 'MiMo preset voice picker exists')
+    assert.equal(voice.props.value, '冰糖')
+    const values = find(voice, (node) => node.type === 'option').map((node) => node.props.value)
+    assert.deepEqual(values, ['冰糖', '茉莉', '苏打', '白桦', 'Mia', 'Chloe', 'Milo', 'Dean', 'mimo_default'])
+    assert.equal(find(panel, (node) => node.type === 'button' && node.children?.includes('下载 TTS 语音播报模型')).length, 0, 'MiMo hides the local download row')
+    assert.equal(find(panel, (node) => node.props?.['aria-label'] === '语速').length, 0, 'MiMo has no speed slider')
+    const key = find(panel, (node) => node.props?.['aria-label'] === '小米 MiMo API Key')[0]
+    assert.ok(key)
+    assert.equal(key.props.type, 'password')
+    key.props.onBlur({ target: { value: '  sk-mimo-test  ' } })
+    await settle()
+    assert.equal(JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body).mimoApiKey, '  sk-mimo-test  ')
+    view = page.render()
+    const voice2 = find(view, (node) => node.type === 'select' && node.props?.['aria-label'] === '预置音色')[0]
+    voice2.props.onChange({ target: { value: 'Chloe' } })
+    await settle()
+    assert.equal(JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body).mimoVoice, 'Chloe')
+    view = page.render()
+    const context = find(view, (node) => node.props?.['aria-label'] === '风格指令（可选）')[0]
+    assert.ok(context)
+    context.props.onBlur({ target: { value: ' 用轻快的语气 ' } })
+    await settle()
+    assert.equal(JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body).mimoContext, ' 用轻快的语气 ')
+    view = page.render()
+    const baseUrl = find(view, (node) => node.props?.['aria-label'] === '接口地址（可选）')[0]
+    assert.ok(baseUrl)
+    assert.equal(baseUrl.props.value, 'https://api.xiaomimimo.com/v1')
+    baseUrl.props.onBlur({ target: { value: 'https://gw.example.com/v1' } })
+    await settle()
+    assert.equal(JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body).mimoBaseUrl, 'https://gw.example.com/v1')
+  })
+
+  it('offers the OpenAI-compatible custom endpoint fields and saves them', async () => {
+    const page = loadSection()
+    page.snapshot.voiceModels = readyVoiceModels()
+    page.snapshot.voice = { ...page.snapshot.voice, ttsEnabled: true, ttsBackend: 'custom' }
+    let view = page.render()
+    await page.flush()
+    view = page.render()
+    const panel = ttsPanel(view)
+    assert.ok(panel)
+    for (const label of ['接口地址', 'API Key（可选）', '模型名（可选）', '音色']) {
+      assert.ok(find(panel, (node) => node.props?.['aria-label'] === label).length === 1, `${label} exists`)
+    }
+    assert.equal(find(panel, (node) => node.type === 'button' && node.children?.includes('下载 TTS 语音播报模型')).length, 0, 'custom hides the local download row')
+    const url = find(panel, (node) => node.props?.['aria-label'] === '接口地址')[0]
+    url.props.onBlur({ target: { value: 'https://tts.example.com/v1' } })
+    await settle()
+    let saved = JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body)
+    assert.equal(saved.customTtsUrl, 'https://tts.example.com/v1')
+    view = page.render()
+    find(view, (node) => node.props?.['aria-label'] === 'API Key（可选）')[0].props.onBlur({ target: { value: 'sk-custom' } })
+    await settle()
+    saved = JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body)
+    assert.equal(saved.customTtsApiKey, 'sk-custom')
+    view = page.render()
+    find(view, (node) => node.props?.['aria-label'] === '模型名（可选）')[0].props.onBlur({ target: { value: 'tts-1' } })
+    await settle()
+    saved = JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body)
+    assert.equal(saved.customTtsModel, 'tts-1')
+    view = page.render()
+    find(view, (node) => node.props?.['aria-label'] === '音色')[0].props.onBlur({ target: { value: 'alloy' } })
+    await settle()
+    saved = JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body)
+    assert.equal(saved.customTtsVoice, 'alloy')
+    view = page.render()
+    const format = find(view, (node) => node.props?.role === 'radiogroup' && node.props?.['aria-label'] === '返回格式')[0]
+    assert.ok(format)
+    find(format, (node) => node.props?.role === 'radio' && node.children?.includes('PCM 16 位'))[0].props.onClick()
+    await settle()
+    saved = JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body)
+    assert.equal(saved.customTtsFormat, 'pcm')
+  })
+
+  it('offers official speech synthesis status, voice and stays editable without local models', async () => {
+    const page = loadSection()
+    page.snapshot.voiceModels = { wake: { present: true }, tts: { present: false }, asr: { present: true } }
+    page.snapshot.voiceOfficialTts = {
+      available: true, providerId: 'deepseek-tts', providerName: 'DeepSeek', location: 'cloud', phase: 'ready', ready: true, detail: '',
+      sampleRate: 24000, maxCharacters: 5000, voice: 'stella', voices: [{ id: 'stella', name: 'stella', label: 'stella' }, { id: 'tide', name: 'tide', label: 'tide' }],
+    }
+    page.snapshot.voice = { ...page.snapshot.voice, ttsEnabled: true, ttsBackend: 'official' }
+    let view = page.render()
+    await page.flush()
+    view = page.render()
+    const panel = ttsPanel(view)
+    assert.ok(panel)
+    assert.equal(find(panel, (node) => node.children?.some((child) => typeof child === 'string' && child.includes('官方合成器：DeepSeek · 云端 · 24000 Hz'))).length, 1)
+    assert.equal(find(panel, (node) => node.type === 'button' && node.children?.includes('下载 TTS 语音播报模型')).length, 0, 'official hides local download row')
+    const tts = find(view, (node) => node.props?.['aria-label'] === 'TTS' && node.props.role === 'switch')[0]
+    assert.equal(tts.props['aria-disabled'], undefined, 'official backend does not need local files')
+    const voice = find(panel, (node) => node.type === 'select' && node.props?.['aria-label'] === '音色')[0]
+    assert.ok(voice)
+    assert.equal(voice.props.value, '')
+    voice.props.onChange({ target: { value: 'tide' } })
+    await settle()
+    assert.equal(JSON.parse(page.calls.filter((call) => call.path === '/.dsh-orb/voice').at(-1).options.body).officialTtsVoice, 'tide')
+    page.snapshot.voiceOfficialTts = { ...page.snapshot.voiceOfficialTts, ready: false, phase: 'unavailable', detail: '需要登录 DeepSeek 账号或配置 DeepSeek API Key' }
+    page.reset()
+    view = page.render()
+    await page.flush()
+    view = page.render()
+    assert.equal(find(view, (node) => node.children?.some((child) => typeof child === 'string' && child.includes('官方语音合成不可用：需要登录 DeepSeek 账号或配置 DeepSeek API Key'))).length, 1)
+  })
+
   it('registers 互联 as its own section and shows the first-run pairing form', async () => {
     const page = loadSection()
     assert.equal(page.spec.id, 'orb')

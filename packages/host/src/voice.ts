@@ -31,14 +31,29 @@ export interface VoicePresence {
   readonly wake: boolean
   readonly asr: boolean
   readonly tts: boolean
+  /**
+   * The official speechToText service is mounted in this Host. Its provider may be
+   * cloud or host-local; either way the plugin can delegate a segment to it.
+   */
+  readonly official?: boolean
+  /** The official service can currently transcribe (provider ready, or has a model). */
+  readonly officialReady?: boolean
+  /** The Silero VAD file is present: enough to cut phrases for the official backend. */
+  readonly vad?: boolean
+  /** The official textToSpeech service exists in this Host. */
+  readonly officialTts?: boolean
+  /** The official synthesizer is ready to speak now. */
+  readonly officialTtsReady?: boolean
 }
 
 export interface VoicePageMessage {
-  readonly type: 'pin' | 'unpin' | 'voice-hold' | 'voice-prompt' | 'voice-mode' | 'voice-level' | 'voice-speech'
+  readonly type: 'pin' | 'unpin' | 'voice-hold' | 'voice-prompt' | 'voice-mode' | 'voice-level' | 'voice-speech' | 'voice-error'
   readonly hold?: boolean
   readonly text?: string
   readonly mode?: ListenMode
   readonly value?: number
+  readonly code?: string
+  readonly message?: string
   /** `voice-speech`: a VAD speech segment is open and this audio is going to ASR. */
   readonly open?: boolean
 }
@@ -48,6 +63,13 @@ export interface VoiceLink {
   close(): void
   onMessage(handler: (message: unknown) => void): void
   onExit(handler: () => void): void
+}
+
+/** One active capture endpoint offered by the settings page. */
+export interface InputDeviceInfo {
+  readonly id: string
+  readonly name: string
+  readonly isDefault: boolean
 }
 
 export interface VoiceControllerOptions {
@@ -64,6 +86,18 @@ export interface VoiceControllerOptions {
   interject?(text: string): void
   /** 和点「停止」相同的执行停止。没有在执行时不做事。 */
   stopTurn?(): void
+  /**
+   * Transcribe one 16 kHz mono Float32 segment through DeepSeek Harness's official
+   * speechToText service. Rejects with a SpeechTranscriptionError-like error when the
+   * provider refuses the recording. Absent means the official backend is unavailable.
+   */
+  transcribeOfficial?(samples: Float32Array, signal: AbortSignal): Promise<string>
+  /**
+   * Pull one sentence from DeepSeek Harness's official textToSpeech registry. Each PCM16LE
+   * block is delivered as it arrives; `onAudio` receives normalised Float32 samples and
+   * the provider's sample rate. The signal aborts the provider call.
+   */
+  synthesizeOfficial?(text: string, voice: string, signal: AbortSignal, onAudio: (samples: Float32Array, sampleRate: number) => void): Promise<void>
 }
 
 const RESTART_LIMIT = 3
@@ -155,6 +189,14 @@ export class VoiceController {
   private assistantKey: string | undefined
   /** Keys that belonged to a previous turn; late updates must not reach the new queue. */
   private staleKeys = new Set<string>()
+  /** Pending official recognitions by the child's segment id. */
+  private readonly officialJobs = new Map<number, AbortController>()
+  /** Pending official syntheses by the child's request id. */
+  private readonly officialSpeechJobs = new Map<number, AbortController>()
+  /** Pending input-device enumerations by request id. */
+  private readonly deviceRequests = new Map<number, (devices: readonly InputDeviceInfo[]) => void>()
+  private deviceSeq = 0
+  private deviceCache: { at: number; devices: readonly InputDeviceInfo[] } | undefined
 
   constructor(private readonly options: VoiceControllerOptions) {
     this.queue = createQueue(this.ttsOn())
@@ -197,6 +239,8 @@ export class VoiceController {
   close(): void {
     this.closing = true
     this.live = false
+    this.cancelOfficial()
+    this.cancelOfficialSpeech()
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
     if (this.slowRetry) clearTimeout(this.slowRetry)
@@ -238,7 +282,10 @@ export class VoiceController {
       wakeWords: settings.wakeWords,
       wakeModel: presence.wake,
       commandEnabled: settings.commandEnabled,
-      asrModel: presence.asr,
+      // Official mode only needs the VAD on disk; the provider owns its recognizer.
+      asrModel: settings.asrBackend === 'official'
+        ? presence.official === true && this.options.transcribeOfficial !== undefined && (presence.vad ?? presence.asr)
+        : presence.asr,
       pinned: this.pinned,
       agentBusy: this.agentBusy,
       translationBusy: this.translationBusy,
@@ -542,6 +589,38 @@ export class VoiceController {
   private onChild(message: unknown): void {
     const record = asRecord(message)
     const type = record?.type
+    if (type === 'asr-segment' && typeof record?.id === 'number' && typeof record?.pcm16 === 'string') {
+      this.onOfficialSegment(record.id, record.pcm16, record.mode, record.keyword === true)
+      return
+    }
+    if (type === 'input-devices' && typeof record?.requestId === 'number' && Array.isArray(record?.devices)) {
+      const done = this.deviceRequests.get(record.requestId)
+      if (done) {
+        this.deviceRequests.delete(record.requestId)
+        const devices: InputDeviceInfo[] = []
+        for (const item of record.devices) {
+          const entry = asRecord(item)
+          if (entry && typeof entry.id === 'string' && entry.id !== '') {
+            devices.push({ id: entry.id, name: typeof entry.name === 'string' && entry.name !== '' ? entry.name : entry.id, isDefault: entry.isDefault === true })
+          }
+        }
+        this.deviceCache = { at: Date.now(), devices }
+        done(devices)
+      }
+      return
+    }
+    if (type === 'official-speak' && typeof record?.requestId === 'number' && typeof record?.text === 'string') {
+      this.onOfficialSpeak(record.requestId, record.text, typeof record.voice === 'string' ? record.voice : '')
+      return
+    }
+    if (type === 'official-speech-cancel' && typeof record?.requestId === 'number') {
+      const job = this.officialSpeechJobs.get(record.requestId)
+      if (job) {
+        this.officialSpeechJobs.delete(record.requestId)
+        job.abort()
+      }
+      return
+    }
     if (type === 'mic') {
       this.micKnown = true
       this.micOpen = record?.open === true
@@ -644,7 +723,13 @@ export class VoiceController {
 
   private commandEnabled(): boolean {
     const settings = this.settings()
-    return settings.commandEnabled && this.options.presence().asr
+    return settings.commandEnabled && this.asrReady(settings)
+  }
+
+  /** Whether the selected recognizer can run: local files, or the official service and VAD. */
+  private asrReady(settings = this.settings(), presence = this.options.presence()): boolean {
+    if (settings.asrBackend === 'official') return presence.official === true && this.options.transcribeOfficial !== undefined
+    return presence.asr
   }
 
   private interjectEnabled(): boolean {
@@ -700,6 +785,8 @@ export class VoiceController {
     debug(`child-exit closing=${this.closing} restarts=${this.restarts}`)
     this.link = undefined
     this.live = false
+    this.cancelOfficial()
+    this.cancelOfficialSpeech()
     this.micOpen = false
     this.micKnown = false
     this.echoCancel = false
@@ -720,6 +807,8 @@ export class VoiceController {
   /** A new lifecycle starts with no inherited queue, pin, speech edge, or restart budget. */
   private fresh(initial: { agentBusy?: boolean, questionOpen?: boolean }): void {
     this.closing = false
+    this.cancelOfficial()
+    this.cancelOfficialSpeech()
     this.restarts = 0
     this.failed = false
     if (this.slowRetry) clearTimeout(this.slowRetry)
@@ -774,6 +863,118 @@ export class VoiceController {
     link.onExit(() => this.onChildExit(link))
     this.pushConfigure()
     this.pushListen(true)
+  }
+
+  /** Cancel pending official recognitions and tell the child they produced nothing. */
+  private cancelOfficial(): void {
+    for (const [id, controller] of this.officialJobs) {
+      controller.abort()
+      this.link?.send({ type: 'asr-result', id, text: '', error: '' })
+    }
+    this.officialJobs.clear()
+  }
+
+  private cancelOfficialSpeech(): void {
+    for (const controller of this.officialSpeechJobs.values()) controller.abort()
+    this.officialSpeechJobs.clear()
+  }
+
+  /**
+   * Stream one sentence from the official textToSpeech registry back to the child.
+   * Audio blocks are forwarded as they arrive (`official-speech` with kind `audio`);
+   * the child creates its audio player on the first block. Failures become a readable
+   * `error` frame plus a `voice-error` page message.
+   */
+  private onOfficialSpeak(requestId: number, text: string, voice: string): void {
+    const synthesize = this.options.synthesizeOfficial
+    const fail = (message: string): void => {
+      if (!this.officialSpeechJobs.delete(requestId)) return
+      debug(`official-tts failed: ${message.slice(0, 120)}`)
+      this.options.send({ type: 'voice-error', code: 'tts-failed', message })
+      this.link?.send({ type: 'official-speech', requestId, kind: 'error', message })
+    }
+    if (synthesize === undefined) {
+      this.link?.send({ type: 'official-speech', requestId, kind: 'error', message: '当前 DeepSeek Harness 没有启用官方语音合成服务' })
+      return
+    }
+    const controller = new AbortController()
+    this.officialSpeechJobs.set(requestId, controller)
+    const send = (samples: Float32Array, sampleRate: number): void => {
+      if (controller.signal.aborted || !this.officialSpeechJobs.has(requestId)) return
+      if (samples.length === 0) return
+      // Convert Float32 back to PCM16LE for the pipe; the child decodes it into its player.
+      const bytes = Buffer.alloc(samples.length * 2)
+      for (let i = 0; i < samples.length; i += 1) {
+        const value = Math.max(-1, Math.min(1, samples[i] ?? 0))
+        bytes.writeInt16LE(Math.round(value < 0 ? value * 0x8000 : value * 0x7fff), i * 2)
+      }
+      this.link?.send({ type: 'official-speech', requestId, kind: 'audio', sampleRate, pcm16: bytes.toString('base64') })
+    }
+    void synthesize(text, voice, controller.signal, send).then(() => {
+      if (!this.officialSpeechJobs.delete(requestId) || controller.signal.aborted) return
+      this.link?.send({ type: 'official-speech', requestId, kind: 'done' })
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      fail(error instanceof Error ? error.message : String(error))
+    })
+  }
+
+  /**
+   * Active capture endpoints, enumerated by the voice child (it owns node-cpal in the
+   * installed bundle). Falls back to the last answer when the child is not running.
+   */
+  async inputDevices(): Promise<readonly InputDeviceInfo[]> {
+    if (this.deviceCache !== undefined && Date.now() - this.deviceCache.at < 1500) return this.deviceCache.devices
+    if (!this.live || this.link === undefined) return this.deviceCache?.devices ?? []
+    const requestId = ++this.deviceSeq
+    return await new Promise<readonly InputDeviceInfo[]>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.deviceRequests.delete(requestId)) resolve(this.deviceCache?.devices ?? [])
+      }, 1500)
+      timer.unref?.()
+      this.deviceRequests.set(requestId, (devices) => {
+        clearTimeout(timer)
+        resolve(devices)
+      })
+      this.link?.send({ type: 'list-devices', requestId })
+    })
+  }
+
+  /**
+   * A VAD segment arrived for the official backend. Decode the base64 PCM16 into the
+   * Float32 samples the transcriber expects and hand it to speechToText. The child
+   * applies the same echo filter and utterance routing to the returned text as it
+   * would for the local worker.
+   */
+  private onOfficialSegment(id: number, pcm16: string, tagged: unknown, keyword: boolean): void {
+    const transcribe = this.options.transcribeOfficial
+    if (transcribe === undefined) {
+      this.link?.send({ type: 'asr-result', id, text: '', error: 'official speech-to-text is unavailable' })
+      return
+    }
+    const bytes = Buffer.from(pcm16, 'base64')
+    const count = Math.floor(bytes.length / 2)
+    const samples = new Float32Array(count)
+    for (let i = 0; i < count; i += 1) {
+      const value = bytes.readInt16LE(i * 2)
+      samples[i] = value < 0 ? value / 0x8000 : value / 0x7fff
+    }
+    const controller = new AbortController()
+    this.officialJobs.set(id, controller)
+    const mode: ListenMode = tagged === 'command' || tagged === 'interject' ? tagged : this.mode
+    void transcribe(samples, controller.signal).then((text) => {
+      if (!this.officialJobs.delete(id) || controller.signal.aborted) return
+      // The phrase was accepted while transcribing. If listening was hard-closed in the
+      // meantime (stop, dismiss, question card, switch to wake), drop the late result.
+      const accepted = transcribing(mode) && this.micOpen
+      this.link?.send({ type: 'asr-result', id, text: accepted ? (text ?? '') : '' })
+    }).catch((error: unknown) => {
+      if (!this.officialJobs.delete(id) || controller.signal.aborted) return
+      const message = error instanceof Error ? error.message : String(error)
+      debug(`official asr failed: ${message.slice(0, 120)}`)
+      this.options.send({ type: 'voice-error', code: 'asr-failed', message })
+      this.link?.send({ type: 'asr-result', id, text: '', error: message })
+    })
   }
 
   /** A crashed child gets a fresh process, up to the documented limit. */
@@ -849,6 +1050,9 @@ export class VoiceController {
     this.link?.send({
       type: 'configure',
       settings: this.settings(),
+      // The child reads paths.asrVad to segment speech; the model/token files are only
+      // needed by the local SenseVoice worker. In official mode with only the VAD on
+      // disk the model fields may be absent, which is fine: the child checks them.
       paths: this.options.paths?.(),
     })
   }
@@ -867,7 +1071,9 @@ export class VoiceController {
       stopping: this.stopping,
       // An empty wake list means there is no wake word, even when the switch and the model are ready.
       wakeEnabled: settings.wakeEnabled && hasWakeWord(settings.wakeWords) && presence.wake,
-      commandEnabled: this.commandEnabled(),
+      // In official mode the command column is usable when the official service and the
+      // VAD are present; the local SenseVoice files are irrelevant.
+      commandEnabled: this.commandEnabled() && (settings.asrBackend === 'official' || presence.asr),
       interjectEnabled: this.interjectEnabled(),
       echoCancel: this.echoCancel,
       micOpen: this.micOpen,
@@ -900,9 +1106,11 @@ export class VoiceController {
   }
 
   private ttsOn(): boolean {
-    // The selected backend decides readiness: Qwen only needs its key, local needs
-    // the downloaded files. An unready backend behaves exactly like the TTS switch off.
-    return ttsReady(this.settings(), this.options.presence().tts)
+    // The selected backend decides readiness: local needs the downloaded files, Qwen
+    // and MiMo only their keys, custom only its endpoint and voice, and official only
+    // the mounted textToSpeech registry. An unready backend behaves like TTS switched off.
+    const presence = this.options.presence()
+    return ttsReady(this.settings(), presence.tts, presence.officialTtsReady === true)
   }
 
   private sample() {

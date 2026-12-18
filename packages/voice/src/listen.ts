@@ -5,6 +5,7 @@
  */
 
 import { hasWakeWord } from './settings.ts'
+import type { AsrBackend } from './settings.ts'
 
 export type ListenMode = 'off' | 'wake' | 'command' | 'interject'
 
@@ -35,6 +36,30 @@ export interface MicInput {
 export function needsMicrophone(input: MicInput): boolean {
   return (input.wakeEnabled && hasWakeWord(input.wakeWords) && input.wakeModel)
     || (input.commandEnabled && input.asrModel)
+}
+
+/**
+ * Which recognizer the command column is routed to.
+ * `local` is the plugin's SenseVoice worker (needs the model files on disk);
+ * `official` delegates each segment to DeepSeek Harness's speechToText service and
+ * therefore only needs the VAD model to segment speech.
+ */
+export interface AsrInput {
+  readonly commandEnabled: boolean
+  readonly asrBackend?: AsrBackend
+  /** SenseVoice model files are present (local backend). */
+  readonly localModel: boolean
+  /** VAD model is present (needed for both backends to segment speech). */
+  readonly vadModel: boolean
+  /** The official speechToText service exists in this Host (official backend). */
+  readonly officialService: boolean
+}
+
+/** Whether the command column can transcribe right now. */
+export function asrReady(input: AsrInput): boolean {
+  if (!input.commandEnabled) return false
+  if (input.asrBackend === 'official') return input.officialService && input.vadModel
+  return input.localModel
 }
 
 export interface ListenInput {

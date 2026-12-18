@@ -17,11 +17,15 @@ import { LevelMeter } from './level.ts'
 import { needsMicrophone, transcribing, wantsNativeCapture, type ListenMode } from './listen.ts'
 import { isEcho, type SpokenLine } from './echo.ts'
 import { speakQwen as startQwenSpeech, type QwenSpeech } from './qwen-tts.ts'
+import { speakMimo as startMimoSpeech, type MimoSpeech } from './mimo-tts.ts'
+import { speakCustom as startCustomSpeech, type CustomSpeech, type CustomAudioFormat } from './custom-tts.ts'
+import { DEFAULT_MIMO_VOICE } from './mimo.ts'
+import { decodePcm16Base64 } from './mimo-tts.ts'
 import { DEFAULT_QWEN_SPEED, DEFAULT_QWEN_VOICE } from './qwen.ts'
 import { isRecoverableSpeakerError } from './speaker.ts'
 import { DEFAULT_TTS_VOLUME, scaledSample } from './volume.ts'
 import { captureBinary, CpalCapture, NativeCapture, type CaptureSource } from './capture.ts'
-import { type VoiceSettings } from './settings.ts'
+import { type AsrBackend, type VoiceSettings } from './settings.ts'
 
 const require = createRequire(import.meta.url)
 const TARGET_RATE = 16000
@@ -58,7 +62,28 @@ interface ConfigureMessage {
 const emit = (message: unknown) => {
   // A pipe buffers process.stdout, so the host would not see a wake or a
   // playback edge until the buffer filled. The protocol is one line at a time.
-  writeSync(1, `${JSON.stringify(message)}\n`)
+  // Segments sent to the official recognizer are much larger than a control line, so
+  // write all bytes and retry on EAGAIN instead of assuming one write completes.
+  const line = Buffer.from(`${JSON.stringify(message)}\n`, 'utf8')
+  let offset = 0
+  while (offset < line.length) {
+    try {
+      offset += writeSync(1, line, offset, line.length - offset)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
+    }
+  }
+}
+
+/** 16 kHz mono Float32 samples as little-endian PCM16, base64-encoded for the host. */
+function pcm16Base64(samples: Float32Array): string {
+  const bytes = new Uint8Array(samples.length * 2)
+  const view = new DataView(bytes.buffer)
+  for (let i = 0; i < samples.length; i += 1) {
+    const value = Math.max(-1, Math.min(1, samples[i] ?? 0))
+    view.setInt16(i * 2, Math.round(value < 0 ? value * 0x8000 : value * 0x7fff), true)
+  }
+  return Buffer.from(bytes.buffer).toString('base64')
 }
 
 const fail = (error: unknown) => {
@@ -260,6 +285,8 @@ class Engine {
   private vad: VadEar | undefined
   private worker: Worker | undefined
   private workerReady = false
+  /** Which recognizer the command column currently targets. */
+  private asrBackend: AsrBackend = 'local'
   private jobs: { samples: Float32Array, mode: ListenMode, from: number, to: number, keyword: boolean }[] = []
   private decoding = false
   private jobId = 0
@@ -273,6 +300,8 @@ class Engine {
   private captureKind: 'native' | 'cpal' | undefined
   /** Once native capture cannot be used, this process stays on node-cpal. */
   private useCpal = false
+  /** The capture device the current native helper was opened with, so a change reopens it. */
+  private captureDeviceId = ''
   /** Native capture has been ready at least once; a failure after that is retried. */
   private nativeReady = false
   private captureFailures: number[] = []
@@ -288,6 +317,20 @@ class Engine {
   private player: { stop(): void } | undefined
   /** The cloud request for the current sentence, so a stop can close it. */
   private qwen: QwenSpeech | undefined
+  /** The MiMo request for the current sentence, so a stop can cancel it. */
+  private mimo: MimoSpeech | undefined
+  /** The custom OpenAI-compatible request for the current sentence. */
+  private custom: CustomSpeech | undefined
+  /** The official textToSpeech request delegated to the host. */
+  private officialSpeech: {
+    requestId: number
+    id: string
+    token: number
+    player?: StreamPlayer
+    line?: { text: string, startedAt: number, endedAt: number | undefined }
+    ended?: boolean
+  } | undefined
+  private officialSpeechSeq = 0
   /** Smoothed microphone level for the input meter. Commands only; never wake or playback. */
   private readonly meter = new LevelMeter()
 
@@ -297,6 +340,22 @@ class Engine {
     this.settings = message.settings
     this.paths = message.paths
     debug(`configure backend=${this.settings?.ttsBackend ?? 'local'} key=${this.settings?.qwenApiKey?.trim() ? 'yes' : 'no'} voice=${this.settings?.qwenVoice ?? ''} speed=${this.settings?.qwenSpeed ?? ''} volume=${this.settings?.ttsVolume ?? DEFAULT_TTS_VOLUME} tts=${this.settings?.ttsEnabled === true}`)
+    // The user picked a different microphone: release the current capture and let
+    // syncMic reopen the requested device (the native helper reads it at launch).
+    const wantedDevice = this.settings?.inputDeviceId ?? ''
+    if (wantedDevice !== this.captureDeviceId) {
+      this.captureDeviceId = wantedDevice
+      this.useCpal = false
+      this.nativeReady = false
+      this.captureFailures = []
+      if (this.capture) {
+        const capture = this.capture
+        this.capture = undefined
+        this.captureKind = undefined
+        try { capture.close() } catch (error) { fail(error) }
+      }
+      this.ring.clear()
+    }
     // Build the recognizers before the microphone callback starts. Loading them
     // on the audio thread makes CoreAudio drop the stream.
     this.ensureKws()
@@ -337,8 +396,24 @@ class Engine {
     const token = ++this.speakToken
     debug(`speak id=${id} backend=${this.settings?.ttsBackend ?? 'local'} chars=${text.length}`)
     this.cancelQwen()
-    if (this.settings?.ttsBackend === 'qwen') {
+    this.cancelMimo()
+    this.cancelCustom()
+    this.cancelOfficialSpeech()
+    const backend = this.settings?.ttsBackend ?? 'local'
+    if (backend === 'qwen') {
       this.speakWithQwen(id, text, token)
+      return
+    }
+    if (backend === 'mimo') {
+      this.speakWithMimo(id, text, token)
+      return
+    }
+    if (backend === 'custom') {
+      this.speakWithCustom(id, text, token)
+      return
+    }
+    if (backend === 'official') {
+      this.speakWithOfficial(id, text, token)
       return
     }
     const speed = this.settings?.ttsSpeed ?? 1.5
@@ -481,10 +556,291 @@ class Engine {
     job?.cancel()
   }
 
+  /**
+   * MiMo V2.5 preset-voice streaming backend. Chunks arrive as 24 kHz PCM16LE over SSE
+   * and are handed to the same StreamPlayer as Qwen; the optional style context goes in
+   * the request's `user` message and is never spoken.
+   */
+  private speakWithMimo(id: string, text: string, token: number): void {
+    const apiKey = this.settings?.mimoApiKey ?? ''
+    debug(`mimo id=${id} key=${apiKey.trim() ? 'yes' : 'no'} chars=${text.length}`)
+    if (!apiKey.trim() || !text.trim()) {
+      debug(`mimo id=${id} skipped empty`)
+      emit({ type: 'playback', id, phase: 'end' })
+      return
+    }
+    const voice = this.settings?.mimoVoice ?? DEFAULT_MIMO_VOICE
+    const volume = this.settings?.ttsVolume ?? DEFAULT_TTS_VOLUME
+    let player: StreamPlayer | undefined
+    let line: { text: string, startedAt: number, endedAt: number | undefined } | undefined
+    let job: MimoSpeech | undefined
+    let settled = false
+    this.armed = { id, token }
+
+    const finish = (stopped: boolean): void => {
+      settled = true
+      debug(`mimo id=${id} finish stopped=${stopped} player=${player !== undefined}`)
+      if (player && this.player === player) this.player = undefined
+      if (this.mimo === job) this.mimo = undefined
+      if (line) line.endedAt = Date.now()
+      this.ring.clear()
+      if (token !== this.speakToken && !stopped) return
+      emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+    }
+
+    job = startMimoSpeech({
+      text,
+      apiKey,
+      voice,
+      context: this.settings?.mimoContext ?? '',
+      baseUrl: this.settings?.mimoBaseUrl ?? '',
+      onAudio: (samples, sampleRate) => {
+        if (token !== this.speakToken) return
+        if (!player) {
+          this.armed = undefined
+          try {
+            player = createStreamPlayer(this.native.cpal, this.ensureHost(), sampleRate, volume, (stopped) => finish(stopped))
+          } catch (error) {
+            fail(error)
+            this.armed = undefined
+            job?.cancel()
+            finish(true)
+            return
+          }
+          this.player = player
+          debug(`mimo id=${id} first-audio rate=${sampleRate} first=${samples.length}`)
+          const started = { text, startedAt: Date.now(), endedAt: undefined as number | undefined }
+          line = started
+          this.noteSpoken(started)
+          emit({ type: 'playback', id, phase: 'start' })
+        }
+        player.push(samples)
+      },
+      onDone: () => {
+        if (token !== this.speakToken) return
+        debug(`mimo id=${id} done player=${player !== undefined}`)
+        settled = true
+        this.mimo = undefined
+        if (this.armed?.id === id) this.armed = undefined
+        if (player) player.end()
+        else finish(false)
+      },
+      onRetry: (message, attempt) => {
+        debug(`mimo id=${id} retry=${attempt} ${message.slice(0, 80)}`)
+      },
+      onError: (message) => {
+        if (token !== this.speakToken) return
+        debug(`mimo id=${id} error ${message.slice(0, 120)}`)
+        settled = true
+        this.mimo = undefined
+        if (this.armed?.id === id) this.armed = undefined
+        fail(new Error(message))
+        emit({ type: 'voice-error', code: 'tts-failed', message })
+        if (player) player.stop()
+        else finish(false)
+      },
+    })
+    this.mimo = job
+    if (settled) {
+      job.cancel()
+      this.mimo = undefined
+    }
+  }
+
+  private cancelMimo(): void {
+    const job = this.mimo
+    this.mimo = undefined
+    job?.cancel()
+  }
+
+  /**
+   * OpenAI-compatible custom TTS endpoint. Streams raw PCM or a WAV file from the
+   * endpoint's response; the player is created on the first audio chunk, so the
+   * sentence starts as soon as the server sends data.
+   */
+  private speakWithCustom(id: string, text: string, token: number): void {
+    const baseUrl = this.settings?.customTtsUrl ?? ''
+    const voice = this.settings?.customTtsVoice ?? ''
+    debug(`custom id=${id} url=${baseUrl.trim() ? 'yes' : 'no'} voice=${voice.trim() ? 'yes' : 'no'} chars=${text.length}`)
+    if (!baseUrl.trim() || !voice.trim() || !text.trim()) {
+      debug(`custom id=${id} skipped empty`)
+      emit({ type: 'playback', id, phase: 'end' })
+      return
+    }
+    const volume = this.settings?.ttsVolume ?? DEFAULT_TTS_VOLUME
+    const format: CustomAudioFormat = this.settings?.customTtsFormat === 'pcm' ? 'pcm' : 'wav'
+    let player: StreamPlayer | undefined
+    let line: { text: string, startedAt: number, endedAt: number | undefined } | undefined
+    let job: CustomSpeech | undefined
+    let settled = false
+    this.armed = { id, token }
+
+    const finish = (stopped: boolean): void => {
+      settled = true
+      debug(`custom id=${id} finish stopped=${stopped} player=${player !== undefined}`)
+      if (player && this.player === player) this.player = undefined
+      if (this.custom === job) this.custom = undefined
+      if (line) line.endedAt = Date.now()
+      this.ring.clear()
+      if (token !== this.speakToken && !stopped) return
+      emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+    }
+
+    job = startCustomSpeech({
+      text,
+      baseUrl,
+      apiKey: this.settings?.customTtsApiKey ?? '',
+      model: this.settings?.customTtsModel ?? '',
+      voice,
+      format,
+      onAudio: (samples, sampleRate) => {
+        if (token !== this.speakToken) return
+        if (!player) {
+          this.armed = undefined
+          try {
+            player = createStreamPlayer(this.native.cpal, this.ensureHost(), sampleRate, volume, (stopped) => finish(stopped))
+          } catch (error) {
+            fail(error)
+            this.armed = undefined
+            job?.cancel()
+            finish(true)
+            return
+          }
+          this.player = player
+          debug(`custom id=${id} first-audio rate=${sampleRate} first=${samples.length}`)
+          const started = { text, startedAt: Date.now(), endedAt: undefined as number | undefined }
+          line = started
+          this.noteSpoken(started)
+          emit({ type: 'playback', id, phase: 'start' })
+        }
+        player.push(samples)
+      },
+      onDone: () => {
+        if (token !== this.speakToken) return
+        debug(`custom id=${id} done player=${player !== undefined}`)
+        settled = true
+        this.custom = undefined
+        if (this.armed?.id === id) this.armed = undefined
+        if (player) player.end()
+        else finish(false)
+      },
+      onError: (message) => {
+        if (token !== this.speakToken) return
+        debug(`custom id=${id} error ${message.slice(0, 120)}`)
+        settled = true
+        this.custom = undefined
+        if (this.armed?.id === id) this.armed = undefined
+        fail(new Error(message))
+        emit({ type: 'voice-error', code: 'tts-failed', message })
+        if (player) player.stop()
+        else finish(false)
+      },
+    })
+    this.custom = job
+    if (settled) {
+      job.cancel()
+      this.custom = undefined
+    }
+  }
+
+  private cancelCustom(): void {
+    const job = this.custom
+    this.custom = undefined
+    job?.cancel()
+  }
+
+  /**
+   * Official DeepSeek Harness speech synthesis. The host owns `ctx.textToSpeech`
+   * (provider selection, credentials, streaming); the child only asks for a sentence
+   * to be spoken and plays the PCM16LE chunks the host sends back. One request per
+   * child `speak`, identified by requestId.
+   */
+  private speakWithOfficial(id: string, text: string, token: number): void {
+    debug(`official-tts id=${id} chars=${text.length}`)
+    if (!text.trim()) {
+      emit({ type: 'playback', id, phase: 'end' })
+      return
+    }
+    const requestId = ++this.officialSpeechSeq
+    this.armed = { id, token }
+    this.officialSpeech = { requestId, id, token }
+    const voice = this.settings?.officialTtsVoice ?? ''
+    emit({ type: 'official-speak', requestId, id, text, ...(voice ? { voice } : {}) })
+  }
+
+  /** A PCM chunk streamed from the host's official synthesizer for one sentence. */
+  acceptOfficialSpeech(requestId: number, kind: 'audio' | 'done' | 'error', pcm16Base64?: string, sampleRate = 24000, message = ''): void {
+    const active = this.officialSpeech
+    if (!active || active.requestId !== requestId || active.token !== this.speakToken) return
+    const finish = (stopped: boolean): void => {
+      if (active.ended) return
+      active.ended = true
+      if (active.player && this.player === active.player) this.player = undefined
+      if (this.officialSpeech === active) this.officialSpeech = undefined
+      if (active.line) active.line.endedAt = Date.now()
+      this.ring.clear()
+      if (this.armed?.id === active.id) this.armed = undefined
+      emit({ type: 'playback', id: active.id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+    }
+    if (kind === 'error') {
+      active.ended = true
+      if (this.officialSpeech === active) this.officialSpeech = undefined
+      if (this.armed?.id === active.id) this.armed = undefined
+      fail(new Error(message || '官方语音合成失败'))
+      emit({ type: 'voice-error', code: 'tts-failed', message: message || '官方语音合成失败' })
+      const player = active.player
+      if (player && this.player === player) this.player = undefined
+      if (player) player.stop()
+      else emit({ type: 'playback', id: active.id, phase: 'end' })
+      return
+    }
+    if (kind === 'audio' && typeof pcm16Base64 === 'string') {
+      let samples: Float32Array
+      try {
+        samples = decodePcm16Base64(pcm16Base64).samples
+      } catch (error) {
+        fail(error)
+        return
+      }
+      if (samples.length === 0) return
+      let player = active.player
+      if (!player) {
+        try {
+          player = createStreamPlayer(this.native.cpal, this.ensureHost(), sampleRate, this.settings?.ttsVolume ?? DEFAULT_TTS_VOLUME, (stopped) => finish(stopped))
+        } catch (error) {
+          fail(error)
+          return
+        }
+        active.player = player
+        this.player = player
+        const started = { text: '', startedAt: Date.now(), endedAt: undefined as number | undefined }
+        active.line = started
+        this.noteSpoken(started)
+        this.armed = undefined
+        emit({ type: 'playback', id: active.id, phase: 'start' })
+      }
+      player.push(samples)
+      return
+    }
+    if (kind === 'done') {
+      if (active.player) active.player.end()
+      else finish(false)
+    }
+  }
+
+  private cancelOfficialSpeech(): void {
+    const job = this.officialSpeech
+    this.officialSpeech = undefined
+    if (job) emit({ type: 'official-speech-cancel', requestId: job.requestId })
+  }
+
   stopSpeak(): void {
     debug(`stop-speak armed=${this.armed?.id ?? 'none'} player=${this.player !== undefined}`)
     this.speakToken += 1
     this.cancelQwen()
+    this.cancelMimo()
+    this.cancelCustom()
+    this.cancelOfficialSpeech()
     const armed = this.armed
     this.armed = undefined
     const player = this.player
@@ -502,10 +858,15 @@ class Engine {
     if (!settings || !paths) return false
     const kws = paths.kws ? kwsFiles(paths.kws, settings.wakeChunk) : undefined
     const wakeModel = kws !== undefined && existsSync(kws.tokens)
-    const asrModel = Boolean(
+    const localModel = Boolean(
       paths.asrModel && paths.asrTokens && paths.asrVad
       && existsSync(paths.asrModel) && existsSync(paths.asrTokens) && existsSync(paths.asrVad),
     )
+    // The official recognizer only needs VAD locally to cut phrases; its provider owns
+    // the model or the cloud call. Without a VAD there is nothing to send.
+    const vadModel = Boolean(paths.asrVad && existsSync(paths.asrVad))
+    const official = settings.asrBackend === 'official'
+    const asrModel = official ? vadModel : localModel
     return needsMicrophone({
       wakeEnabled: settings.wakeEnabled,
       wakeWords: settings.wakeWords,
@@ -574,29 +935,29 @@ class Engine {
   }
 
   private openNative(binary: string): void {
-    const source = new NativeCapture(binary)
+    const source = new NativeCapture(binary, this.captureDeviceId)
     this.capture = source
     this.captureKind = 'native'
     source.start({
       onPcm: (samples) => this.onAudio(samples),
-      onReady: ({ aec }) => {
+      onReady: ({ aec, device }) => {
         this.nativeReady = true
-        debug(`mic open source=native aec=${aec}`)
-        emit({ type: 'mic', open: true, aec })
+        debug(`mic open source=native aec=${aec} device=${device ?? 'default'}`)
+        emit({ type: 'mic', open: true, aec, ...(device ? { device } : {}) })
       },
       onFailure: (reason, detail) => this.onCaptureFailure(reason, detail),
     })
   }
 
   private openCpal(): void {
-    const source = new CpalCapture(this.native)
+    const source = new CpalCapture(this.native, this.captureDeviceId)
     this.capture = source
     this.captureKind = 'cpal'
     source.start({
       onPcm: (samples) => this.onAudio(samples),
-      onReady: ({ aec }) => {
-        debug(`mic open source=cpal aec=${aec}`)
-        emit({ type: 'mic', open: true, aec })
+      onReady: ({ aec, device }) => {
+        debug(`mic open source=cpal aec=${aec} device=${device ?? 'default'}`)
+        emit({ type: 'mic', open: true, aec, ...(device ? { device } : {}) })
       },
       onFailure: (reason, detail) => this.onCaptureFailure(reason, detail),
     })
@@ -638,6 +999,30 @@ class Engine {
   private ensureHost(): any {
     this.audioHost ??= this.native.cpal.defaultHost()
     return this.audioHost
+  }
+
+  /** Active capture endpoints for the settings page (same ids the capture uses). */
+  listInputDevices(): { id: string, name: string, isDefault: boolean }[] {
+    const devices: { id: string, name: string, isDefault: boolean }[] = []
+    try {
+      const host = this.ensureHost()
+      let defaultId = ''
+      try { defaultId = String(host.defaultInputDevice()?.id() ?? '') } catch { defaultId = '' }
+      const seen = new Set<string>()
+      for (const device of host.inputDevices()) {
+        let id = ''
+        let name = ''
+        try { id = String(device.id()) } catch { continue }
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        try { name = String(device.description().name()) } catch { name = id }
+        devices.push({ id, name, isDefault: id === defaultId })
+      }
+      devices.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+    } catch (error) {
+      fail(error)
+    }
+    return devices
   }
 
   private ensureTts(): Worker | undefined {
@@ -791,21 +1176,26 @@ class Engine {
     const model = this.paths?.asrModel
     const tokens = this.paths?.asrTokens
     const vadModel = this.paths?.asrVad
-    const enabled = Boolean(
-      this.settings?.commandEnabled && model && tokens && vadModel
-      && existsSync(model) && existsSync(tokens) && existsSync(vadModel),
-    )
+    const backend: AsrBackend = this.settings?.asrBackend === 'official' ? 'official' : 'local'
+    const vadReady = Boolean(vadModel && existsSync(vadModel))
+    const localReady = Boolean(model && tokens && existsSync(model) && existsSync(tokens))
+    const enabled = Boolean(this.settings?.commandEnabled && vadReady && (backend === 'official' || localReady))
     if (!enabled) {
       // Switching voice input off should release the recognizer's memory too, not
       // only stop feeding it.
       this.stopAsr()
       return
     }
+    if (this.asrBackend !== backend) {
+      // Backend changed: drop the old worker and its queue; keep the VAD (reused below).
+      this.stopAsr(true)
+    }
+    this.asrBackend = backend
     if (!this.vad) {
       try {
         const detector = new this.native.sherpa.Vad({
           sileroVad: {
-            model: vadModel,
+            model: vadModel as string,
             threshold: 0.5,
             minSilenceDuration: 0.5,
             minSpeechDuration: 0.25,
@@ -826,7 +1216,20 @@ class Engine {
         fail(error)
       }
     }
+    if (backend === 'official') {
+      // Official mode: the host recognizes each segment through speechToText.
+      if (this.worker) {
+        const worker = this.worker
+        this.worker = undefined
+        this.workerReady = false
+        void worker.terminate()
+      }
+      this.workerReady = true
+      this.pump()
+      return
+    }
     if (this.worker) return
+    if (!model || !tokens) return
     let worker: Worker
     try {
       worker = new Worker(new URL('./decode-worker.mjs', import.meta.url), { workerData: { model, tokens } })
@@ -875,11 +1278,11 @@ class Engine {
   }
 
   /** Drop the recognizer and its queued segments; a later enable rebuilds them. */
-  private stopAsr(): void {
+  private stopAsr(keepVad = false): void {
     const worker = this.worker
     this.worker = undefined
     this.workerReady = false
-    this.vad = undefined
+    if (!keepVad) this.vad = undefined
     this.jobs = []
     this.decoding = false
     this.pending.clear()
@@ -903,15 +1306,59 @@ class Engine {
   }
 
   private pump(): void {
-    if (!this.workerReady || this.decoding || this.jobs.length === 0 || !this.worker) return
+    if (!this.workerReady || this.decoding || this.jobs.length === 0) return
     const job = this.jobs.shift()
     if (!job) return
     this.decoding = true
     const id = ++this.jobId
     this.pending.set(id, { mode: job.mode, from: job.from, to: job.to, keyword: job.keyword })
+    if (this.asrBackend === 'official') {
+      // The host performs speechToText.transcribe() and answers with an `asr-result`.
+      emit({
+        type: 'asr-segment',
+        id,
+        mode: job.mode,
+        keyword: job.keyword,
+        pcm16: pcm16Base64(job.samples),
+      })
+      return
+    }
+    if (!this.worker) {
+      this.decoding = false
+      return
+    }
     const bytes = new ArrayBuffer(job.samples.byteLength)
     new Uint8Array(bytes).set(new Uint8Array(job.samples.buffer, job.samples.byteOffset, job.samples.byteLength))
     this.worker.postMessage({ id, samples: bytes }, [bytes])
+  }
+
+  /** A host-side official recognition finished. Same filtering as the local worker's result. */
+  acceptRecognition(id: number, text: string, error?: string): void {
+    const meta = this.pending.get(id)
+    if (meta === undefined) return
+    this.pending.delete(id)
+    this.decoding = false
+    if (error) fail(error)
+    else if (text) {
+      const echo = meta !== undefined && meta.keyword !== true && isEcho(text, this.spoken, { from: meta.from, to: meta.to }, [
+        this.settings?.interjectKeyword ?? '',
+        ...(this.settings?.dismissPhrases ?? []),
+      ])
+      if (echo) {
+        debug(`asr echo-dropped mode=${meta?.mode} text=${text.slice(0, 60)}`)
+        process.stderr.write('echo dropped\n')
+      } else {
+        debug(`asr text mode=${meta?.mode} keyword=${meta?.keyword === true} text=${text.slice(0, 80)}`)
+        emit({
+          type: 'utterance',
+          text,
+          ...(meta ? { mode: meta.mode } : {}),
+          ...(meta?.keyword === true ? { keyword: true } : {}),
+        })
+      }
+    }
+    emit({ type: 'speech', open: false })
+    this.pump()
   }
 
   private noteSpoken(line: SpokenLine): void {
@@ -1137,7 +1584,7 @@ function main(): void {
 
   const lines = createInterface({ input: process.stdin })
   lines.on('line', (line) => {
-    let message: { type?: string, mode?: ListenMode, seedMs?: number, device?: boolean, id?: string, settings?: VoiceSettings, paths?: ConfigureMessage['paths'] }
+    let message: { type?: string, mode?: ListenMode, seedMs?: number, device?: boolean, id?: number | string, requestId?: number, kind?: string, sampleRate?: number, pcm16?: string, voice?: string, text?: string, error?: string, message?: string, settings?: VoiceSettings, paths?: ConfigureMessage['paths'] }
     try {
       message = JSON.parse(line) as typeof message
     } catch {
@@ -1146,6 +1593,13 @@ function main(): void {
     try {
       if (message.type === 'configure') {
         engine?.configure(message as ConfigureMessage)
+        return
+      }
+      if (message.type === 'list-devices') {
+        // The host asks the voice child (which owns node-cpal in the installed bundle)
+        // for the capture endpoint list. Answer even when the engine failed to load.
+        const requestId = (message as { requestId?: unknown }).requestId
+        emit({ type: 'input-devices', requestId, devices: engine ? engine.listInputDevices() : [] })
         return
       }
       if (message.type === 'listen' && (message.mode === 'off' || message.mode === 'wake' || message.mode === 'command' || message.mode === 'interject')) {
@@ -1163,6 +1617,21 @@ function main(): void {
         return
       }
       if (message.type === 'stop-speak') engine?.stopSpeak()
+      else if (message.type === 'asr-result' && typeof message.id === 'number') {
+        engine?.acceptRecognition(message.id, typeof message.text === 'string' ? message.text : '', typeof message.error === 'string' ? message.error : undefined)
+      } else if (message.type === 'official-speech' && typeof message.requestId === 'number') {
+        const kind = (message as { kind?: unknown }).kind
+        if (kind === 'audio' || kind === 'done' || kind === 'error') {
+          const rate = typeof (message as { sampleRate?: unknown }).sampleRate === 'number' ? (message as { sampleRate: number }).sampleRate : 24000
+          engine?.acceptOfficialSpeech(
+            message.requestId,
+            kind,
+            typeof (message as { pcm16?: unknown }).pcm16 === 'string' ? (message as { pcm16: string }).pcm16 : undefined,
+            rate,
+            typeof (message as { message?: unknown }).message === 'string' ? (message as { message: string }).message : '',
+          )
+        }
+      }
     } catch (error) {
       // One bad command must not take the microphone down for the rest of the session.
       fail(error)
