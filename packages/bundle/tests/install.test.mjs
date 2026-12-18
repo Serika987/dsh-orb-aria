@@ -17,7 +17,7 @@ after(() => { rmSync(scratch, { recursive: true, force: true }) })
 /** Plugin names the patch inserts that belong to this package. */
 function ownNames() {
   const patch = readFileSync(join(bundle, 'cordis.patch.yml'), 'utf8')
-  const names = [...patch.matchAll(/^\s+name: '?(dsh-orb[^'\s]*)'?\s*$/gm)].map((match) => match[1])
+  const names = [...patch.matchAll(/^\s+name: '?(dsh-orb-aria[^'\s]*)'?\s*$/gm)].map((match) => match[1])
   return [...new Set(names)]
 }
 
@@ -29,25 +29,25 @@ function resolveFromProfile(profile, specifier) {
 function profileWith(install) {
   const profile = mkdtempSync(join(scratch, 'profile-'))
   mkdirSync(join(profile, 'node_modules'), { recursive: true })
-  install(join(profile, 'node_modules', 'dsh-orb'))
+  install(join(profile, 'node_modules', 'dsh-orb-aria'))
   return profile
 }
 
 function checkInstalled(profile, root) {
   const names = ownNames()
   assert.deepEqual(names.sort(), [
-    'dsh-orb',
-    'dsh-orb/computer-use',
-    'dsh-orb/computer-use/code-agent',
-    'dsh-orb/computer-use/code-agent-registry',
-    'dsh-orb/computer-use/lasso-service',
-    'dsh-orb/desktop',
-    'dsh-orb/desktop/cli-path',
-    'dsh-orb/host',
-    'dsh-orb/mesh',
-    'dsh-orb/mesh/device-agent',
-    'dsh-orb/mesh/remote-direct-tools',
-    'dsh-orb/mesh/return-files',
+    'dsh-orb-aria',
+    'dsh-orb-aria/computer-use',
+    'dsh-orb-aria/computer-use/code-agent',
+    'dsh-orb-aria/computer-use/code-agent-registry',
+    'dsh-orb-aria/computer-use/lasso-service',
+    'dsh-orb-aria/desktop',
+    'dsh-orb-aria/desktop/cli-path',
+    'dsh-orb-aria/host',
+    'dsh-orb-aria/mesh',
+    'dsh-orb-aria/mesh/device-agent',
+    'dsh-orb-aria/mesh/remote-direct-tools',
+    'dsh-orb-aria/mesh/return-files',
   ])
   for (const specifier of names) {
     const file = resolveFromProfile(profile, specifier)
@@ -56,11 +56,11 @@ function checkInstalled(profile, root) {
 
   // dsh-client-modules: nearest manifest carries the package name, declares dsh.client, exports ./client.
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-  assert.equal(manifest.name, 'dsh-orb')
+  assert.equal(manifest.name, 'dsh-orb-aria')
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.deepEqual(manifest.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-settings'])
   assert.equal(manifest.exports['./client'], './client.js')
-  assert.match(readFileSync(join(root, 'client.js'), 'utf8'), /id: 'dsh-orb'/)
+  assert.match(readFileSync(join(root, 'client.js'), 'utf8'), /id: 'dsh-orb-aria'/)
 
   // Files the host reaches by relative path.
   for (const rel of [
@@ -107,7 +107,7 @@ function linkDir(target, link) {
   symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
 }
 
-describe('dsh-orb install layout', () => {
+describe('dsh-orb-aria install layout', () => {
   // Assembled into a scratch folder so a linked desktop install is never rewritten while it runs.
   const assembled = join(scratch, 'assembled')
   before(() => {
@@ -119,8 +119,8 @@ describe('dsh-orb install layout', () => {
 
   it('resolves every patch row from the profile root when the folder is linked', async () => {
     const profile = profileWith((target) => linkDir(assembled, target))
-    checkInstalled(profile, join(profile, 'node_modules', 'dsh-orb'))
-    const host = await import(pathToFileURL(resolveFromProfile(profile, 'dsh-orb/host')).href)
+    checkInstalled(profile, join(profile, 'node_modules', 'dsh-orb-aria'))
+    const host = await import(pathToFileURL(resolveFromProfile(profile, 'dsh-orb-aria/host')).href)
     assert.equal(typeof host.apply, 'function')
     assert.equal(host.name, 'orb-host')
   })
@@ -136,7 +136,7 @@ describe('dsh-orb install layout', () => {
     assert.match(text, /update\.deferred/, 'the deferred-install banner is missing')
     assert.match(text, /updateDeferred/)
     // Only the module id differs from the source it is assembled from.
-    assert.equal(text, source.replace("id: '@dsh-orb/client-ui-settings-orb'", "id: 'dsh-orb'"))
+    assert.equal(text, source.replace("id: '@dsh-orb/client-ui-settings-orb'", "id: 'dsh-orb-aria'"))
   })
 
   it('carries the deferred-install banner in the assembled settings page', () => {
@@ -147,11 +147,11 @@ describe('dsh-orb install layout', () => {
 
   it('resolves every patch row when the tarball is unpacked into the profile', () => {
     // A test-only version keeps the pack away from a release tarball waiting in the
-    // repository root: the pack writes `dsh-orb-<version>.tgz` there and this test deletes it.
+    // repository root: the pack writes `dsh-orb-aria-<version>.tgz` there and this test deletes it.
     const testVersion = '0.0.0-test'
     const packed = spawnSync(process.execPath, [join(bundle, 'scripts/pack.mjs'), '--version', testVersion], { cwd: repo, stdio: 'pipe', encoding: 'utf8' })
     assert.equal(packed.status, 0, packed.stderr)
-    const tarball = join(repo, `dsh-orb-${testVersion}.tgz`)
+    const tarball = join(repo, `dsh-orb-aria-${testVersion}.tgz`)
     assert.ok(existsSync(tarball))
     try {
       const profile = profileWith((target) => {
@@ -168,7 +168,7 @@ describe('dsh-orb install layout', () => {
           rmSync(local, { force: true })
         }
       })
-      const root = join(profile, 'node_modules', 'dsh-orb')
+      const root = join(profile, 'node_modules', 'dsh-orb-aria')
       checkInstalled(profile, root)
       const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
       assert.equal(manifest.devDependencies, undefined)

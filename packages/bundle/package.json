@@ -1,8 +1,8 @@
 {
-  "name": "dsh-orb",
-  "version": "0.3.4",
+  "name": "dsh-orb-aria",
+  "version": "0.3.4-aria.1",
   "type": "module",
-  "description": "Installable Orb bundle. Inserts the Computer Use preset and the floating-ball host.",
+  "description": "Aria Orb — unofficial voice-enhanced fork of dsh-orb. Installable bundle with the Computer Use preset, floating-ball host, selectable microphones, official ASR/TTS, and MiMo / OpenAI-compatible TTS backends.",
   "keywords": [
     "dsh",
     "deepseek-harness",
@@ -10,15 +10,19 @@
     "plugin",
     "computer-use",
     "floating-ball",
-    "desktop"
+    "desktop",
+    "voice",
+    "tts",
+    "speech-to-text",
+    "aria-orb"
   ],
-  "homepage": "https://github.com/mini-yifan/dsh-orb-cordis#readme",
+  "homepage": "https://github.com/Serika987/dsh-orb-aria#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mini-yifan/dsh-orb-cordis.git"
+    "url": "git+https://github.com/Serika987/dsh-orb-aria.git"
   },
   "bugs": {
-    "url": "https://github.com/mini-yifan/dsh-orb-cordis/issues"
+    "url": "https://github.com/Serika987/dsh-orb-aria/issues"
   },
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

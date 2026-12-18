@@ -182,7 +182,7 @@ describe('update versions', () => {
     assert.equal(versionFromRelease('not json'), undefined)
     assert.equal(
       releaseTarballUrl('0.2.0'),
-      'https://github.com/mini-yifan/dsh-orb-cordis/releases/download/plugin-v0.2.0/dsh-orb-0.2.0.tgz',
+      'https://github.com/Serika987/dsh-orb-aria/releases/download/plugin-v0.2.0/dsh-orb-aria-0.2.0.tgz',
     )
     process.env.DSH_ORB_UPDATE_URL = 'http://127.0.0.1:9/downloads/dsh-orb-0.2.0.tgz'
     assert.equal(releaseTarballUrl('0.2.0'), 'http://127.0.0.1:9/downloads/dsh-orb-0.2.0.tgz')

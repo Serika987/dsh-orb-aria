@@ -1,16 +1,31 @@
-<p align="center"><img src="docs/assets/ball.png" width="120" alt="The dsh-orb floating ball"></p>
+<p align="center"><img src="docs/assets/ball.png" width="120" alt="Aria Orb floating ball"></p>
 
-# dsh-orb
+# Aria Orb (dsh-orb-aria)
 
 English | [中文](README.md)
 
-An unofficial personal plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh). One installable bundle that adds a floating-ball agent with Computer Use to the official dsh desktop app and `dsh web` — the official repository stays untouched, and the main window remains the official dsh Web UI.
+> **Unofficial fork notice** — Aria Orb is an **unofficial voice-enhanced fork** of [dsh-orb](https://github.com/mini-yifan/dsh-orb-cordis), based on upstream `0.3.4` (tag `plugin-v0.3.4`). The original project is maintained by mini-yifan as an individual; it is not affiliated with, endorsed by, or connected to this repository or to DeepSeek AI. DeepSeek, the DeepSeek logo, and the DeepSeek avatar artwork belong to DeepSeek AI; they appear here only as the default ball avatar shipped by the upstream project. The upstream MIT licence and third-party notices are kept unchanged.
 
-> **Disclaimer** — This is an unofficial project maintained by an individual developer. It is **not** affiliated with, endorsed by, or connected to DeepSeek AI in any way. DeepSeek, the DeepSeek logo, and the DeepSeek avatar artwork are the property of DeepSeek AI; they appear here only as the default ball avatar shipped by the upstream project.
+Aria Orb is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh) floating ball that **listens and speaks the way you choose**. It keeps all of upstream's Computer Use and dual-track agent capabilities — quick visible actions run in place, long tasks go to a background coding session, and the ball shares conversations, permissions and model settings with the main window — and extends the voice pipeline from "follow the system default + local/Qwen output" to freely selectable pieces: **pick any physical microphone, delegate recognition to the official ASR service, and speak through MiMo preset voices or any OpenAI-compatible TTS endpoint**.
 
-A floating ball rests at the right edge of your screen. Tell it what you need: quick, visible actions are executed directly in the current app through Computer Use; long-running complex tasks are dispatched to a background coding session, and the result comes back to the ball when it finishes. The main window keeps the full dsh Web UI — session management, the plugin market, and model settings — so you can still write code, edit files, and run commands in it.
+Everything upstream offers — hover/click/drag, the native in-ball conversation view, dual-track agents, the selection toolbar, Orb Mesh interconnect and background desktop mode — is still here; see the sections below.
 
-There is no telemetry.
+## Changes from upstream
+
+### Voice input
+
+- **Physical microphone picker**: choose any active capture device under **Settings → Floating ball → Voice → Microphone device**; the system default is still the default. Wake-word spotting and voice input share the selected device. Both the native Windows capture helper (WASAPI + AEC3) and the `node-cpal` fallback open devices by ID; the device list is enumerated by the voice child and refreshes when devices come and go.
+- **Official speech recognition**: a new **Recognition method** choice. In official mode the plugin only cuts phrases with the local Silero VAD, turns each segment into canonical WAV and hands it to DSH's `speechToText` service, reusing the recognizer and account chosen in official settings (such as `deepseek-asr` or `sensevoice-local`). The bundled local SenseVoice recognizer remains available.
+
+### Speech output
+
+- **MiMo V2.5 preset voices (streaming)**: the new **MiMo** backend calls Xiaomi MiMo's OpenAI-chat-format streaming endpoint (`mimo-v2.5-tts`, `audio.format=pcm16`, SSE chunks, 24 kHz PCM16LE) and starts playing as soon as the first audio arrives. Only the official preset voices are offered (冰糖, 茉莉, 苏打, 白桦, Mia, Chloe, Milo, Dean, `mimo_default`), with an optional natural-language style instruction sent as the `user` message and never read aloud. **Voice design and voice cloning are not supported.** The API key is stored in the local voice settings (`orb-voice.json`) the same way as the existing Qwen key and is never logged; the endpoint defaults to the official one and can be pointed at a compatible gateway.
+- **OpenAI-compatible custom TTS**: any service implementing `POST /audio/speech` can be configured with its URL, API key (optional), model, voice and response format (WAV / PCM 16-bit), with streaming playback and stop/cancel support. Unsupported bodies such as MP3 are rejected with a clear message.
+- **Official speech synthesis**: a minimal bridge to DSH's official `textToSpeech` registry that reuses the official synthesizer, voice and account and only streams PCM playback; the official read-aloud UI is not enabled. It requires the current DSH to mount `text-to-speech` and `text-to-speech-deepseek` (or another official synthesizer); when none is mounted the settings page explains why it is unavailable.
+
+### Unchanged
+
+Local Matcha speech, Qwen speech, wake words, interjection and dismiss phrases, echo cancellation, Computer Use, dual-track agents and model selection all behave as before, and existing voice settings files are reused as-is. New output backends are selected only under **Settings → Floating ball → Voice → Speech backend**; the factory default is still the local model.
 
 ## The floating ball
 
@@ -25,13 +40,15 @@ On startup the plugin spawns its own helper (a pinned, verified Electron runtime
 
 ## Voice
 
-Speech is off until you turn it on: main-window **Settings → Floating Ball → Voice** (the master switch ships off). Everything runs locally except the optional Qwen voice.
+Speech is off until you turn it on: main-window **Settings → Floating ball → Voice** (the master switch ships off). Alongside the original local model and Qwen, Aria Orb makes both listening and speaking selectable.
 
 - **Wake word.** Say **你好大肥鱼** while the ball is collapsed. It pins the panel and answers **我在呢**. The phrase, the reply, sensitivity, judging granularity and the 1.5 s cooldown are editable.
 - **Voice input.** While the ball is pinned and idle, speak a command; it is transcribed when you stop and sent like a typed message. The microphone stays closed while the agent works, while a question card is waiting, and while the ball itself is talking — say **大肥鱼** to cut in, or **退下吧** to stop and unpin.
-- **Spoken replies.** Agent text, the wake reply and the dismiss reply are read aloud. The local Matcha voices (Chinese and English) are the default; **Qwen** (Alibaba Cloud Bailian, your own API key) is the alternative backend.
-- **Models.** The wake model (about 9 MB) is the npm package `dsh-orb-kws`: npmmirror first, then registry.npmjs.org, then the GitHub release. The local TTS weights (about 197 MB) come from the Hugging Face mirror. Speech recognition uses the SenseVoice model DeepSeek Harness already manages.
-- **Privacy.** Microphone audio is decoded in a local subprocess and never leaves the machine. The only network path is the optional Qwen TTS, which sends the sentence it is about to speak.
+- **Microphone device.** Pick any active physical microphone; wake-word spotting and voice input share it. The default follows the system. The voice child enumerates devices live.
+- **Recognition method.** Local SenseVoice, or official speech recognition: the phrase is cut locally by the VAD only, and transcription is delegated to DSH's `speechToText` service.
+- **Speech backend.** Agent text, the wake reply, the dismiss reply and the question prompt all go to the selected backend. Five choices: **Local model** (default; Matcha Chinese/English voices, speed 1–3×), **Qwen** (Alibaba Cloud Bailian realtime TTS with your own API key, 48 voices, speed 0.5–2×), **MiMo** (Xiaomi MiMo V2.5 preset voices, streaming, your own MiMo API key, optional style instruction), **Custom endpoint** (any OpenAI-compatible `/audio/speech`, WAV or PCM 16-bit), and **Official speech synthesis** (DSH's `textToSpeech`, reusing the official synthesizer and account). All five share the volume slider (0–200%); each backend keeps its own voice/speed/style fields, so switching back does not lose them.
+- **Models.** The wake model (about 9 MB) is the npm package `dsh-orb-kws`: npmmirror first, then registry.npmjs.org, then the GitHub release. The local TTS weights (about 197 MB) come from the Hugging Face mirror. Local recognition uses the SenseVoice model DeepSeek Harness already manages; official recognition and official speech output are managed by DSH.
+- **Privacy.** By default microphone audio is decoded in a local subprocess and never leaves the machine. Only cloud backends you explicitly enable leave it: Qwen, MiMo (or the gateway you configure) and a custom TTS endpoint receive just the text to speak; official speech recognition sends the VAD-cut audio segments to DSH's `speechToText` service; official speech synthesis sends the text to DSH's `textToSpeech` service. Only enable services and endpoints you trust. API keys are stored locally the same way as the existing Qwen key.
 
 ## Dual-track agent architecture
 
@@ -67,7 +84,7 @@ Every conversation on the ball runs Computer Use: the first message automaticall
 DeepSeek Harness (official, unmodified)
 └─ Electron shell (main window, dsh://open, single instance)
      └─ Host, spawned as a plain Node process (ELECTRON_RUN_AS_NODE=1)
-          └─ dsh-orb plugin
+          └─ dsh-orb-aria (Aria Orb) plugin
                ├─ host — sessions, permissions, models, web routes, helper lifecycle
                ├─ computer-use — 13 GUI tools + code_agent (Computer Use preset)
                └─ client-settings — the "Floating Ball" section in main-window settings
@@ -77,7 +94,7 @@ Helper (its own downloaded Electron, isolated userData)
 └─ data requests → authenticated loopback URL of the official Host
 ```
 
-- One package to install: the `dsh-orb` bundle assembles the host, the Computer Use plugin, the helper, and the settings page into itself at build time.
+- One package to install: the `dsh-orb-aria` bundle assembles the host, the Computer Use plugin, the helper, and the settings page into itself at build time.
 - The helper runtime is a stock Electron release pinned by SHA-256 (darwin/win32, arm64/x64), downloaded on first use and verified against the pinned hashes; it runs in its own `userData`, separate from the official app.
 - The helper talks to the host over a loopback-only NDJSON socket authenticated with a random 32-byte token generated per launch, passed by environment variable — never argv, never written to disk. Authenticated URLs with official credentials never reach the helper.
 - Watchdog: the helper exits when it loses the socket; the host restarts it at most three times. Computer Use in the main window keeps working even if the ball cannot start.
@@ -90,46 +107,27 @@ Helper (its own downloaded Electron, isolated userData)
 
 ## Install
 
-### From a release
+> **Release status** — Aria Orb is currently a source-level fork and has **not been published to the npm registry or GitHub Releases**. Do not use `dsh plugin add dsh-orb` to install this fork: that name belongs to upstream and does not contain these voice changes. This repository uses the separate package name `dsh-orb-aria`, so it will not overwrite an installed upstream `dsh-orb`.
 
-Releases are published to the npm registry and served from npmmirror. The install unit is the release tarball — **not the repository itself**: pasting the repo URL into a plugin page installs the monorepo root package, which fails with "this package declares no bundle".
+### From source
 
-- **By name** — add `dsh-orb` in the desktop app's plugin page, or:
-
-  ```sh
-  dsh plugin add dsh-orb
-  ```
-
-- **By version** — `dsh-orb@<version>`. An explicit version skips the release-age gate, and pnpm records `integrity` from registry metadata. Do not paste a remote tarball URL such as `https://registry.npmmirror.com/dsh-orb/-/dsh-orb-<version>.tgz`: pnpm 11.7, which the official client bundles, rejects that URL because the lockfile entry has no `integrity`.
-
-**A just-published version can resolve to the previous one for up to 24 hours.** The official client bundles pnpm 11, whose `minimumReleaseAge` default (1440 minutes) makes a named install settle for the newest version published more than 24 hours ago — a supply-chain guard, not a network problem. To get a fresh release immediately, install `dsh-orb@<version>`, or exempt the package in the profile's `pnpm-workspace.yaml`:
-
-```yaml
-minimumReleaseAgeExclude:
-  - dsh-orb
-```
-
-With an older version installed there is no need to reinstall: the floating-ball card in the main window's settings page checks for and installs updates, and records the exemption itself.
-
-**Does the in-app update fail with `operation-error`?** Releases through 0.1.4 handed pnpm 11.7 (the client bundles that version) an npmmirror tarball URL. That URL is stored without an `integrity` field, so pnpm rejects it before downloading (`ERR_PNPM_MISSING_TARBALL_INTEGRITY`) and the card only shows the generic `operation-error`. Install `dsh-orb@<version>` from the plugin page — not the tarball URL. After that, the update button installs by version and asks npmmirror first. The raw failure detail lives in the profile's `.plugin-manager/logs/operation-*/pnpm.log`.
-
-### From a local build
+Requires Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`.
 
 ```sh
 pnpm install
 pnpm build
-pnpm --filter dsh-orb run pack        # produces ./dsh-orb-<version>.tgz
+pnpm --filter dsh-orb-aria run pack        # produces ./dsh-orb-aria-<version>.tgz
 ```
 
-> `run` is not optional. A bare `pnpm pack` is pnpm's own command: it packs the workspace folder by its `files` list, so none of the bundled `node_modules` (`koffi`, `zod`, the platform prebuilds) end up in the tarball. The result installs, but the plugin cannot load `koffi` and Computer Use fails. `run pack` executes the bundle's `scripts/pack.mjs`, which assembles every part into the package.
+> `run` is not optional: a bare `pnpm pack` packs the workspace folder by its `files` list, so none of the bundled `node_modules` (`koffi`, `zod`, platform prebuilds) end up in the tarball. Also note that a full bundle assembly needs the same vendored artefacts upstream relies on: `packages/bundle/vendor/mesh` (see `packages/bundle/scripts/sync-mesh.mjs`) and `packages/desktop/native` (see `fetch-native` under `packages/desktop`). They are large generated artefacts and are not committed; prepare them with those scripts if your clone lacks them. The voice changes in this fork have so far been built and tested package-by-package on a development machine; **the full clean-clone-to-tarball flow has not been verified yet**.
 
-Then either add the tarball in the desktop app's plugin page, or:
+Then add the tarball in the desktop app's plugin page, or:
 
 ```sh
-dsh plugin add ./dsh-orb-<version>.tgz
+dsh plugin add ./dsh-orb-aria-<version>.tgz
 ```
 
-After the first installation the helper's Electron runtime is downloaded on first use of the ball, then cached. While it downloads — and if it fails or is interrupted — **Settings → Floating ball** in the main window shows a prominent notice whose **Download again** button picks the transfer up where it stopped: the bytes already fetched are never paid for twice, and no app restart is needed. Slow lines finish too — a transfer has no total time limit, only a stall guard — and whatever an interrupted transfer did fetch is kept for the next attempt to resume.
+If a single profile has both upstream `dsh-orb` and this fork installed, enable only one of them: both register the same `orb-host` and other rows, and enabling both conflicts. The helper's Electron runtime is downloaded on first use of the ball and cached afterwards. While it downloads, or if it fails or is interrupted, a notice appears at the top of **Settings → Floating ball** in the main window; "Download again" resumes from the bytes already fetched.
 
 ## Development
 
@@ -148,6 +146,9 @@ The design documents this plugin was built from live in [docs/](docs/) — feasi
 - No floating ball on Linux; headless environments can still run background code sessions.
 - The macOS permission dialogs name DeepSeek Harness or your terminal, not this plugin — that is how the OS attributes permissions to the process that hosts the agent.
 
+- **Fork-specific**: only Windows x64 has been exercised in practice (physical microphone, official ASR, MiMo / custom / official TTS); the macOS paths are inherited from upstream and have not been separately verified. The MiMo and official TTS backends were verified with loopback fake servers / a fake service and unit tests; the development machine has no MiMo key, so no real billed call has been made. Try a short text first to confirm endpoint, voice and key before relying on them.
+- **Known upstream issues**: open upstream issues (e.g. voice child ONNX thread usage, Bluetooth TTS truncation) are not addressed in Aria Orb yet; see the [upstream issue list](https://github.com/mini-yifan/dsh-orb-cordis/issues).
+
 ## Relationship to DeepSeek Harness
 
 This repository is an unofficial derivative work built on top of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness), dsh's open-source everything-is-a-plugin agent harness; sessions, plugins, tools, and the Web UI are all driven by it. This project modifies no upstream code — it installs like any third-party dsh plugin. To go deeper:
@@ -156,6 +157,17 @@ This repository is an unofficial derivative work built on top of [deepseek-ai/de
 - [docs/02-architecture.md](docs/02-architecture.md) — processes, packages, communication, security
 - [packages/computer-use/README.md](packages/computer-use/README.md) — the GUI tools, coordinate encoding, and permission details
 
+## Staying in sync with upstream
+
+This repository points `upstream` at [mini-yifan/dsh-orb-cordis](https://github.com/mini-yifan/dsh-orb-cordis); the `main` branch carries the fork's commits. When upstream releases: `git fetch upstream --tags`, rebase or merge the fork onto the new `plugin-v*` tag, and run `pnpm typecheck` plus the tests. Conflicts cluster in `packages/voice/src/child.ts`, `packages/voice/src/settings.ts`, `packages/host/src/voice.ts`, `packages/client-settings/client.js` and the bundle scripts.
+
+Aria Orb has no official relationship with the original repository and does not speak for upstream. Report fork-specific problems here; problems that also exist upstream can be raised there as well. Independent, low-risk pieces are welcome as separate upstream PRs.
+
+## Acknowledgements
+
+Thanks to mini-yifan and all dsh-orb-cordis contributors, and to the DeepSeek Harness community. Most of Aria Orb's code and design comes from upstream.
+
 ## License
 
-[MIT](LICENSE). Upstream-derived code and assets are disclosed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[MIT](LICENSE). Upstream-derived code and assets are disclosed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The fork's modifications are released under the same MIT licence, retaining the upstream copyright notice.
+

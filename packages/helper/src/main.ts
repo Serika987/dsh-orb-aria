@@ -435,7 +435,7 @@ ipcMain.handle('orb:tcc-open', (event, right) => {
 function openWindow(): BrowserWindow {
   const bounds = initialWindowBounds(screen.getPrimaryDisplay().workArea)
   const created = new BrowserWindow({
-    title: 'dsh-orb',
+    title: 'Aria Orb',
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,

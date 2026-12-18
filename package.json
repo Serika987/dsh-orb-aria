@@ -1,5 +1,6 @@
 {
-  "name": "dsh-orb-cordis",
+  "name": "aria-orb-workspace",
+  "description": "Aria Orb — an unofficial voice-enhanced fork of dsh-orb: pick a physical microphone, delegate speech to DSH's official ASR/TTS, and stream from MiMo presets or any OpenAI-compatible TTS endpoint.",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.7.0",

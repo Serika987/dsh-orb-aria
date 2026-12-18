@@ -554,7 +554,7 @@ describe('settings section', () => {
     const patch = readFileSync(join(root, 'packages/bundle/cordis.patch.yml'), 'utf8')
     assert.match(patch, /id: ui-settings-orb/)
     // \r? so a Windows checkout of the patch (CRLF) matches the same way.
-    assert.match(patch, /id: ui-settings-orb\r?\n\s+name: dsh-orb\r?\n/)
+    assert.match(patch, /id: ui-settings-orb\r?\n\s+name: dsh-orb-aria\r?\n/)
     const client = readFileSync(join(here, '../client.js'), 'utf8')
     // The selection toolbar ships with an entry point in both directions: its card and the
     // unavailable banner that explains a monitor which never loaded.
@@ -733,7 +733,7 @@ describe('settings section', () => {
     page.snapshot.helperError = ''
   })
 
-  it('shows the 0.3.4 release note once, with two ways to close it', async () => {
+  it('shows the 0.3.4-aria.1 release note once, with two ways to close it', async () => {
     const note = { id: WHATS_NEW_VERSION, version: WHATS_NEW_VERSION }
     const cardOf = (view) => find(view, (node) => String(node.props?.className).includes('dsh-orb-set-whats-new'))[0]
     const said = (node) => {
@@ -754,11 +754,11 @@ describe('settings section', () => {
     assert.ok(card, 'the first open of the settings page shows the note')
     assert.equal(card.props.role, 'region')
     assert.equal(card.props['aria-labelledby'], 'dsh-orb-set-whats-new-title')
-    assert.match(said(card), /悬浮球 0\.3\.4 更新/)
-    assert.match(said(card), /修复 DSH 0\.3\.0-rc\.1 模型列表/)
-    assert.match(said(card), /兼容 DSH 0\.3\.0-rc\.1/)
-    assert.match(said(card), /跨设备直连读写与命令/)
-    assert.match(said(card), /多设备互联与后台桌面模式/)
+    assert.match(said(card), /Aria Orb 0\.3\.4-aria\.1 更新/)
+    assert.match(said(card), /物理麦克风选择/)
+    assert.match(said(card), /官方语音识别/)
+    assert.match(said(card), /MiMo 预置音色播报/)
+    assert.match(said(card), /自定义与官方播报/)
     const known = find(card, (node) => node.type === 'button' && String(node.props?.className).includes('dsh-orb-set-whats-new-known'))[0]
     assert.equal(known.children[0], '知道了')
     known.props.onClick()
@@ -783,10 +783,10 @@ describe('settings section', () => {
     english.setLang('en')
     view = await loaded(english)
     const englishCard = cardOf(view)
-    assert.match(said(englishCard), /Floating ball 0\.3\.4 update/)
-    assert.match(said(englishCard), /DSH 0\.3\.0-rc\.1 model catalog fix/)
-    assert.match(said(englishCard), /DSH 0\.3\.0-rc\.1 compatibility/)
-    assert.match(said(englishCard), /Direct cross-device FS & exec/)
+    assert.match(said(englishCard), /Aria Orb 0\.3\.4-aria\.1 update/)
+    assert.match(said(englishCard), /Physical microphone picker/)
+    assert.match(said(englishCard), /Official speech recognition/)
+    assert.match(said(englishCard), /MiMo preset voices/)
     assert.match(said(englishCard), /Got it/)
 
     // Linux, a mismatched client copy, and an absent field all stay dark.

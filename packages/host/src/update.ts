@@ -16,7 +16,7 @@ import { mappedImages, ownPackageRoot } from './native-images.ts'
 import type { ProfileStore } from './preferences.ts'
 
 /** The GitHub repository that publishes plugin releases, `plugin-v<version>` tags. */
-export const UPDATE_REPO = 'mini-yifan/dsh-orb-cordis'
+export const UPDATE_REPO = 'Serika987/dsh-orb-aria'
 
 /** Registry sources probed before GitHub, in order. npmmirror syncs minutes after a publish. */
 export const REGISTRY_BASES = ['https://registry.npmmirror.com', 'https://registry.npmjs.org']
@@ -125,7 +125,7 @@ export interface UpdateDeps {
 /**
  * Read the installed manifest.
  * The path assumes the assembled layout: `dist/host/index.js` next to the package's
- * `package.json`, which holds both in the profile's `node_modules/dsh-orb` and in a
+ * `package.json`, which holds both in the profile's `node_modules/dsh-orb-aria` and in a
  * `link:`ed source checkout. Running from `packages/host/lib` finds nothing, so callers
  * treat an unknown version as "no update UI".
  */
@@ -646,7 +646,7 @@ export function releaseTarballUrl(version: string): string {
   const clean = version.trim().replace(/^v/, '')
   const overridden = process.env.DSH_ORB_UPDATE_URL?.trim()
   if (overridden !== undefined && overridden !== '') return overridden
-  return `https://github.com/${UPDATE_REPO}/releases/download/${releaseTag(clean)}/dsh-orb-${clean}.tgz`
+  return `https://github.com/${UPDATE_REPO}/releases/download/${releaseTag(clean)}/dsh-orb-aria-${clean}.tgz`
 }
 
 /** The registry sources the check probes; `DSH_ORB_UPDATE_REGISTRIES` re-points them (tests, mirrors). */

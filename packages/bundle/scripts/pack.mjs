@@ -136,7 +136,7 @@ try {
   // and the whole point is a tarball that installs without touching any registry.
   // Everything tar sees stays relative — GNU tar (Git for Windows) reads a
   // drive-letter `C:\...` argument, even for `-C`, as a remote host.
-  const tarball = join(repoRoot, `dsh-orb-${manifest.version}.tgz`)
+  const tarball = join(repoRoot, `dsh-orb-aria-${manifest.version}.tgz`)
   const staged = join(stage, 'package.tgz')
   // COPYFILE_DISABLE: macOS tar otherwise stores extended attributes as AppleDouble
   // `._*` entries, which the npm registry rejects at publish (415 invalid path).
@@ -153,7 +153,7 @@ try {
     await rm(staged)
   }
   if (packed.status !== 0) process.exit(packed.status ?? 1)
-  console.log(`dsh-orb: packed ${tarball}`)
+  console.log(`dsh-orb-aria: packed ${tarball}`)
 } finally {
   await rm(stage, { recursive: true, force: true })
 }

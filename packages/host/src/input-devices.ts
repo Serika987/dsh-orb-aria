@@ -19,7 +19,7 @@ function loadCpal(): any | undefined {
     () => {
       const dir = process.env.DSH_PROFILE_DIR
       if (!dir) throw new Error('no profile dir')
-      return createRequire(join(dir, 'node_modules', 'dsh-orb', 'package.json'))
+      return createRequire(join(dir, 'node_modules', 'dsh-orb-aria', 'package.json'))
     },
     () => createRequire(new URL('../../voice/package.json', import.meta.url)),
   ]

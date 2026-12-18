@@ -61,24 +61,24 @@
               fetch: true
               searchTimeoutMs: 60000
           - id: tool-computer-use
-            name: 'dsh-orb/computer-use'
+            name: 'dsh-orb-aria/computer-use'
             config:
               postActionWaitMs: 600
           - id: tool-code-agent
-            name: 'dsh-orb/computer-use/code-agent'
+            name: 'dsh-orb-aria/computer-use/code-agent'
           - id: tool-device-agent
-            name: 'dsh-orb/mesh/device-agent'
+            name: 'dsh-orb-aria/mesh/device-agent'
           - id: tool-remote-direct-tools
-            name: 'dsh-orb/mesh/remote-direct-tools'
+            name: 'dsh-orb-aria/mesh/remote-direct-tools'
     - id: orb-code-agent-registry
-      name: 'dsh-orb/computer-use/code-agent-registry'
+      name: 'dsh-orb-aria/computer-use/code-agent-registry'
     # Lasso capture and the lasso first-frame slot are read by the orb host and the
     # Computer Use preset, so both must be published on this app-level row: a preset's
     # provide is realm-private and the mount audit rejects it.
     - id: orb-lasso
-      name: 'dsh-orb/computer-use/lasso-service'
+      name: 'dsh-orb-aria/computer-use/lasso-service'
     - id: orb-host
-      name: 'dsh-orb/host'
+      name: 'dsh-orb-aria/host'
       config:
         autoStart: true
         # Interconnect server offered by the "Join interconnect" switch.
@@ -86,13 +86,13 @@
     # Orb Mesh: pairing, the multi-device tree and the Host half. The runtime
     # stays idle until the user pastes a pairing string in Settings -> 互联.
     - id: dsh-mesh
-      name: 'dsh-orb/mesh'
+      name: 'dsh-orb-aria/mesh'
       config:
         incomingPreset: desktop
         devComputerUse: false
         defaultServer: 'https://dshorb.top'
     - id: ui-settings-orb
-      name: dsh-orb
+      name: dsh-orb-aria
 
 # The background desktop preset: the standard tool set, minus everything that needs a
 # human in the loop, plus desktop operation.
@@ -224,7 +224,7 @@
               fetch: true
               searchTimeoutMs: 60000
           - id: tool-desktop-cli
-            name: 'dsh-orb/desktop/cli-path'
+            name: 'dsh-orb-aria/desktop/cli-path'
           # The tools, not just the PATH. `cli-path` above keeps `agent-desktop` on
           # the child shell PATH for the levels that still shell out; this row adds
           # the connected tools: the Computer Use gesture set (see, click,
@@ -232,14 +232,14 @@
           # next picture, points on a 0–1000 grid, text pasted without losing the
           # clipboard) and the accessibility pair `desktop_inspect` / `desktop_act`.
           - id: tool-desktop
-            name: 'dsh-orb/desktop'
+            name: 'dsh-orb-aria/desktop'
             config:
               # The app has a moment to paint before the result is captured. 300,
               # not Computer Use's 600: our capture costs another 50–300 ms on
               # top, and eight actions pay this wait every time.
               postActionWaitMs: 300
           - id: tool-mesh-return-files
-            name: 'dsh-orb/mesh/return-files'
+            name: 'dsh-orb-aria/mesh/return-files'
 
 # Temporary comparison mode: the standard toolset plus the upstream CLI on PATH.
 # Nothing here is wrapped by the orb — no ribbon, no guard, no ref book, no policy
@@ -320,4 +320,4 @@
               fetch: true
               searchTimeoutMs: 60000
           - id: tool-desktop-cli
-            name: 'dsh-orb/desktop/cli-path'
+            name: 'dsh-orb-aria/desktop/cli-path'

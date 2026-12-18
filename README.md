@@ -1,16 +1,31 @@
-<p align="center"><img src="docs/assets/ball.png" width="120" alt="dsh-orb 悬浮球"></p>
+<p align="center"><img src="docs/assets/ball.png" width="120" alt="Aria Orb 悬浮球"></p>
 
-# dsh-orb
+# Aria Orb（dsh-orb-aria）
 
 [English](README.en.md) | 中文
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的非官方个人开发者插件。一个可安装的 bundle，为官方 dsh 桌面版和 `dsh web` 加上带 Computer Use 的悬浮球 Agent——官方仓库一行不改，主窗口仍是官方 dsh Web UI。
+> **非官方改版声明** — Aria Orb 是 [dsh-orb](https://github.com/mini-yifan/dsh-orb-cordis) 的**非官方改版（fork）**，基于上游 `0.3.4`（tag `plugin-v0.3.4`）修改而来。原项目由 mini-yifan 个人维护，与本仓库及 DeepSeek AI 均无隶属、认可或合作关系。DeepSeek 名称、Logo 与头像素材归 DeepSeek AI 所有，此处仅作为上游项目自带的默认球头像使用。原项目的 MIT 许可证与第三方声明在本仓库原样保留。
 
-> **声明** — 本项目由个人开发者维护，**与 DeepSeek AI 无任何隶属、认可或合作关系**。DeepSeek 名称、Logo 与头像素材归 DeepSeek AI 所有，此处仅作为上游项目自带的默认球头像使用。
+Aria Orb 是一个**会听、会说，也让你自己决定「用什么听、用什么说」**的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）悬浮球。它完整保留上游的 Computer Use 与双轨 Agent 能力——看得见的操作当场执行，耗时任务派给后台代码会话，球内对话、权限、模型设置都与主窗口共享——并在此基础上把语音链路从「跟随系统默认 + 本地/千问两套播报」扩展为可自由选择：**指定物理麦克风、接入官方语音识别、用 MiMo 预置音色或任意 OpenAI 兼容端点播报**。
 
-悬浮球停靠在屏幕右沿。告诉它你要什么：看得见的操作当场通过 Computer Use 执行；耗时长的复杂任务派给后台代码会话，完成后结果回到球里。主窗口保留完整的 dsh Web UI——会话管理、插件市场、模型设置——你仍然可以在里面写代码、改文件、跑命令。
+上游已有的功能——悬停/单击/拖动、球内原生对话、双轨 Agent、划词工具条、互联（Orb Mesh）、后台桌面模式——全部保留，见下文各节。
 
-不收集任何遥测数据。
+## 相对上游的改动
+
+### 语音输入
+
+- **物理麦克风选择**：在「设置 → 悬浮球 → 语音 → 麦克风设备」里选择任意已激活的录音设备，默认仍跟随系统；唤醒与语音输入使用同一支麦克风。Windows 原生采集助手（WASAPI + AEC3）与 `node-cpal` 回退路径都按设备 ID 打开，设备列表由语音子进程枚举，插拔后自动刷新。
+- **官方语音识别**：新增「识别方式」选项。选「官方语音识别」时，插件只用本地 VAD（Silero）切分语音，每段转成规范 WAV 后交给 DSH 的 `speechToText` 服务，沿用官方设置里选定的识别器与账号（如 `deepseek-asr` 或 `sensevoice-local`）；也可继续使用插件自带的本地 SenseVoice。
+
+### 语音播报
+
+- **MiMo V2.5 预置音色（流式）**：新增「MiMo」播报方式，调用小米 MiMo 的 OpenAI 聊天格式流式接口（`mimo-v2.5-tts`，`audio.format=pcm16`，SSE 分片，24 kHz PCM16LE），首块音频到达即开始播放。仅支持官方预置音色（冰糖、茉莉、苏打、白桦、Mia、Chloe、Milo、Dean、`mimo_default`），可选填自然语言风格指令（放在 `user` 消息里，不会被朗读）；**不提供**音色设计与音色克隆。API Key 与原有千问 Key 一样保存在本机语音设置（`orb-voice.json`）中，不写入日志；接口地址默认官方，可改为兼容网关。
+- **OpenAI 兼容自定义 TTS**：可填写任意兼容 `POST /audio/speech` 的服务地址、API Key（可留空）、模型名、音色与返回格式（WAV / PCM 16 位），支持流式播放与停止取消；MP3 等不支持的返回格式会给出明确提示。
+- **官方语音合成**：最小化接入 DSH 官方 `textToSpeech` 注册表，沿用官方设置里的合成器、音色与账号，只做 PCM 流式播放，不启用官方朗读 UI。需要当前 DSH 挂载了 `text-to-speech` 与 `text-to-speech-deepseek`（或其它官方合成器）；未挂载时设置页会显示不可用原因。
+
+### 原样保留
+
+本地 Matcha 播报、千问播报、唤醒词、插话与退下口令、回声过滤、Computer Use、双轨 Agent、模型选择等原有功能与设置均保持不变，旧的语音配置文件可以直接沿用。新增的播报方式只在「设置 → 悬浮球 → 语音 → 播报方式」里选择，出厂默认仍是本地模型。
 
 ## 悬浮球
 
@@ -25,13 +40,15 @@
 
 ## 语音
 
-语音默认关着：主窗口**设置 → 悬浮球 → 语音**（总开关出厂关闭）。除可选的千问音色外，全部在本机跑。
+语音默认关着：主窗口**设置 → 悬浮球 → 语音**（总开关出厂关闭）。Aria Orb 在原有本地模型与千问之外，把听和说都做成了可选项。
 
 - **唤醒词。** 球收起时喊 **你好大肥鱼**，面板展开并固定，本机回一句 **我在呢**。唤醒词、回复语、灵敏度、判定粒度和 1.5 秒冷却都能改。
 - **语音输入。** 球固定且空闲时直接说指令，停顿后整段转成文字，走和打字发送同一条路径。Agent 干活、提问卡等待、球自己在播报时麦克风是关的——说 **大肥鱼** 可以插话，说 **退下吧** 立刻停止并取消固定。
-- **播报。** Agent 正文、唤醒回复语、退下回复语都会念出来。默认用本地 Matcha 音色（中英各一），也可以切到 **千问**（阿里云百炼，填自己的 API Key）。
-- **模型。** 唤醒模型约 9 MB，是 npm 包 `dsh-orb-kws`：先取 npmmirror，再取 registry.npmjs.org，最后才回到 GitHub release。本地播报模型约 197 MB，走 Hugging Face 镜像。语音识别用 DeepSeek Harness 自己管理的那份 SenseVoice。
-- **隐私。** 麦克风音频在本机子进程里解码，不出机器；唯一的网络出口是可选千问播报，它只发要念的那句话。
+- **麦克风设备。** 可指定任意一支已激活的物理麦克风，唤醒与语音输入共用；默认跟随系统。设备列表由语音子进程实时枚举。
+- **识别方式。** 「本地 SenseVoice」或「官方语音识别」。官方模式只在本机用 VAD 切分语音，转写交给 DSH 的 `speechToText` 服务。
+- **播报方式。** Agent 正文、唤醒回复语、退下回复语与提问提示语都会交给当前选中的后端。五种可选：**本地模型**（默认，Matcha 中英音色，语速 1–3×）、**千问**（阿里云百炼实时语音合成，自己的 API Key，48 个音色、语速 0.5–2×）、**MiMo**（小米 MiMo V2.5 预置音色流式播报，自己的 MiMo API Key，可选风格指令）、**自定义接口**（任意 OpenAI 兼容的 `/audio/speech`，WAV 或 PCM 16 位）、**官方语音合成**（DSH 的 `textToSpeech`，沿用官方合成器与账号）。五种共用「音量」（0–200%），各自的音色/语速/风格字段独立保存，切换回来不用重填。
+- **模型。** 唤醒模型约 9 MB，是 npm 包 `dsh-orb-kws`：先取 npmmirror，再取 registry.npmjs.org，最后才回到 GitHub release。本地播报模型约 197 MB，走 Hugging Face 镜像。本地语音识别用 DeepSeek Harness 自己管理的那份 SenseVoice；官方识别与官方播报的模型/账号由 DSH 管理。
+- **隐私。** 默认情况下麦克风音频在本机子进程里解码，不出机器。会离开本机的只有你主动启用的云端后端：千问、MiMo（或你填写的网关）、自定义 TTS 端点只发送要播报的文本；官方语音识别把切分后的音频段交给 DSH 的 `speechToText` 服务；官方语音合成把要朗读的文本交给 DSH 的 `textToSpeech` 服务。请只启用你信任的服务并填写可信端点。API Key 按上游原有方式保存在本机语音配置中。
 
 ## 双轨 Agent 架构
 
@@ -67,7 +84,7 @@ flowchart TD
 DeepSeek Harness（官方，不改）
 └─ Electron 壳（主窗口、dsh://open、单实例）
      └─ Host，以纯 Node 进程拉起（ELECTRON_RUN_AS_NODE=1）
-          └─ dsh-orb 插件
+          └─ dsh-orb-aria（Aria Orb）插件
                ├─ host — 会话、权限、模型、web 路由、helper 生命周期
                ├─ computer-use — 13 个 GUI 工具 + code_agent（Computer Use preset）
                └─ client-settings — 主窗口「悬浮球」设置节
@@ -77,7 +94,7 @@ Helper（自带的下载版 Electron，独立 userData）
 └─ 数据请求 → 官方 Host 的鉴权 loopback URL
 ```
 
-- 只装一个包：`dsh-orb` bundle 在构建时把 host、Computer Use 插件、helper 和设置页装配进自身。
+- 只装一个包：`dsh-orb-aria` bundle 在构建时把 host、Computer Use 插件、helper 和设置页装配进自身。
 - helper 运行时是官方原版 Electron 发布物，以 SHA-256 钉死（darwin/win32，arm64/x64），首次使用时下载并与钉死的哈希比对；运行在独立的 `userData`，与官方应用分开。
 - helper 与 host 之间是只听 loopback 的 NDJSON socket，用每次启动随机生成的 32 字节 token 鉴权，只经环境变量传递——不进 argv、不落盘。带官方凭据的鉴权 URL 永远不交给 helper。
 - 看门狗：socket 断开 helper 自行退出；host 最多重试 3 次。球起不来时，主窗口里的 Computer Use 仍然可用。
@@ -90,46 +107,27 @@ Helper（自带的下载版 Electron，独立 userData）
 
 ## 安装
 
-### 从发布版安装
+> **发布状态** — Aria Orb 目前是源码级改版，**尚未发布到 npm registry 或 GitHub Releases**。请不要用 `dsh plugin add dsh-orb` 来安装本改版：那个名字是上游原版，不含这里的语音改动。本仓库使用独立包名 `dsh-orb-aria`，不会覆盖已安装的上游 `dsh-orb`。
 
-插件发布到 npm registry，国内由 npmmirror 镜像分发。安装单位是 release 里的 tarball——**不是仓库本身**：把仓库链接填进插件页，装到的是 monorepo 根包，会报「这个包没有声明组合包」。
+### 从源码构建安装
 
-- **按名字装**——桌面版插件页里直接填 `dsh-orb`，或者：
-
-  ```sh
-  dsh plugin add dsh-orb
-  ```
-
-- **按版本号装**——`dsh-orb@<版本>`。显式版本会跳过发布年龄闸门，pnpm 从 registry 元数据写入 `integrity`。不要把 `https://registry.npmmirror.com/dsh-orb/-/dsh-orb-<版本>.tgz` 这种直链贴进插件页：官方客户端自带的 pnpm 11.7 会因为 lockfile 没有 `integrity` 拒绝远程 tarball 直链。
-
-**刚发布的版本在 24 小时内按名字装可能仍解析到上一个版本。** 官方客户端内置的 pnpm 11 默认开启 `minimumReleaseAge`（1440 分钟）：按名字解析时会退回到"发布满 24 小时的最新版本"——这是供应链保护，不是网络问题。想立即拿到新版本：装 `dsh-orb@<版本号>`，或在 profile 的 `pnpm-workspace.yaml` 里豁免该包：
-
-```yaml
-minimumReleaseAgeExclude:
-  - dsh-orb
-```
-
-已装旧版时无需重装：主窗口设置页的悬浮球卡片可检查并一键更新（更新流程会自己写入这条豁免）。
-
-**插件内更新报 `operation-error` 怎么办？** 0.1.4 及更早的更新按钮把 npmmirror 的 tarball 直链交给官方客户端自带的 pnpm 11.7。这种直链在 lockfile 里没有 `integrity`，pnpm 会在下载前拒绝（`ERR_PNPM_MISSING_TARBALL_INTEGRITY`），界面只显示笼统的 `operation-error`。请在插件页按版本号安装 `dsh-orb@<版本>`（不要贴 tarball 直链）。装上之后，更新按钮改为按版本号安装，并先问 npmmirror。原始失败细节在 profile 的 `.plugin-manager/logs/operation-*/pnpm.log` 里。
-
-### 从本地构建安装
+需要 Node.js `^22.19.0 || >=24.0.0` 与 pnpm `11.7.0`。
 
 ```sh
 pnpm install
 pnpm build
-pnpm --filter dsh-orb run pack        # 生成 ./dsh-orb-<version>.tgz
+pnpm --filter dsh-orb-aria run pack        # 生成 ./dsh-orb-aria-<version>.tgz
 ```
 
-> `run` 不能省。不带 `run` 的 `pnpm pack` 是 pnpm 自带的打包命令，只按 `files` 字段打包工作区目录，捆绑的 `node_modules`（`koffi`、`zod` 与各平台预构建）一个都不会进 tarball。这样打出来的包装得上，但插件加载不了 `koffi`，Computer Use 会直接失败。`run pack` 才会执行 bundle 的 `scripts/pack.mjs`，把各部分组装进包里。
+> `run` 不能省。不带 `run` 的 `pnpm pack` 只按 `files` 字段打包工作区目录，捆绑的 `node_modules`（`koffi`、`zod` 与各平台预构建）不会进 tarball。另请留意：完整装配 bundle 需要上游同样依赖的 `packages/bundle/vendor/mesh`（见 `packages/bundle/scripts/sync-mesh.mjs`）与 `packages/desktop/native`（见 `packages/desktop` 的 `fetch-native`），这两份大体积产物不入库；若你的克隆里还没有，请先按对应脚本准备。本仓库的语音改版目前只在开发机上通过逐包构建验证，**从干净克隆到独立 tarball 的全流程尚未验证**。
 
 然后在桌面版插件页添加这个 tarball，或者：
 
 ```sh
-dsh plugin add ./dsh-orb-<version>.tgz
+dsh plugin add ./dsh-orb-aria-<version>.tgz
 ```
 
-首次使用悬浮球时会下载 helper 的 Electron 运行时，之后缓存复用。下载期间、下载失败或被中途打断时，主窗口 **设置 → 悬浮球** 顶部会显示醒目的提示卡片，点其中的「重新下载」立即接着下——已经下好的部分不会重来，也不用重启应用。慢速网络也能下完：单次传输没有总时长上限，只有"连接停止供数"的停滞检测，中断时已下载的字节留给下一次续传。
+如果同一个 profile 里同时装着上游 `dsh-orb` 与本改版，请只启用其中一个：两者注册相同的 `orb-host` 等行，同时启用会冲突。首次使用悬浮球时会下载 helper 的 Electron 运行时，之后缓存复用；下载期间、失败或被中途打断时，主窗口 **设置 → 悬浮球** 顶部会显示提示卡片，点「重新下载」可续传。
 
 ## 开发
 
@@ -148,6 +146,9 @@ pnpm build       # 构建全部包并装配 bundle
 - Linux 上没有悬浮球；无显示器的环境仍可跑后台代码会话。
 - macOS 权限弹窗写的是 DeepSeek Harness 或终端，不是本插件——权限归属承载 Agent 的进程，这是系统行为。
 
+- **Aria Orb 改版特有**：目前只在 Windows x64 上实际运行验证过（物理麦克风、官方 ASR、MiMo/自定义/官方 TTS）；macOS 路径沿用上游代码，未单独验证。MiMo 与官方 TTS 的后端代码通过回环假服务器/假服务与单元测试验证，开发机未配置 MiMo Key，因此未做过真实计费调用；首次使用请先在小文本上确认端点、音色与 Key 可用。
+- **上游已知问题**：上游的开放 issue（如语音子进程 ONNX 线程占用、蓝牙 TTS 截断等）在 Aria Orb 中尚未处理，见 [上游 issue 列表](https://github.com/mini-yifan/dsh-orb-cordis/issues)。
+
 ## 与 DeepSeek Harness 的关系
 
 本仓库是在 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 之上构建的非官方衍生作品。dsh 是 DeepSeek 开源的 everything-is-a-plugin Agent 框架，会话、插件、工具与 Web UI 全部由它驱动。本项目不改任何上游代码——像普通第三方 dsh 插件一样安装。想深入了解：
@@ -156,6 +157,17 @@ pnpm build       # 构建全部包并装配 bundle
 - [docs/02-architecture.md](docs/02-architecture.md) — 进程、包、通信、安全
 - [packages/computer-use/README.md](packages/computer-use/README.md) — GUI 工具、坐标编码与权限细节
 
+## 与上游同步
+
+本仓库以 `upstream` 指向 [mini-yifan/dsh-orb-cordis](https://github.com/mini-yifan/dsh-orb-cordis)，`main` 分支承载改版提交。上游发版后：`git fetch upstream --tags`，把改版 rebase 或 merge 到新的 `plugin-v*` tag 上并运行 `pnpm typecheck` 与测试。冲突热点集中在 `packages/voice/src/child.ts`、`packages/voice/src/settings.ts`、`packages/host/src/voice.ts`、`packages/client-settings/client.js` 与 bundle 脚本。
+
+本改版与原仓库没有官方关系，也不代表上游立场。发现改版自身的问题请提到本仓库的 issue；确认是上游也存在的问题可同时反馈给上游。也欢迎把其中独立、低风险的部分单独整理成 PR 回馈上游。
+
+## 致谢
+
+感谢 mini-yifan 及 dsh-orb-cordis 的所有贡献者，以及 DeepSeek Harness 社区。Aria Orb 的绝大部分代码与设计来自上游项目。
+
 ## 许可证
 
-[MIT](LICENSE)。上游衍生的代码与素材在 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 中披露。
+[MIT](LICENSE)。上游衍生的代码与素材在 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 中披露。Aria Orb 的改版部分同样以 MIT 许可证发布，并保留上游版权声明。
+

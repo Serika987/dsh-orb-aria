@@ -1,3 +1,12 @@
+# Aria Orb fork notice
+
+Aria Orb (dsh-orb-aria) is an unofficial fork of [dsh-orb-cordis](https://github.com/mini-yifan/dsh-orb-cordis), based on upstream version 0.3.4 (tag plugin-v0.3.4). The original project is Copyright (c) 2026 mini-yifan and is licensed under the MIT License, reproduced in [LICENSE](LICENSE) and retained unchanged by this fork. Aria Orb is not affiliated with, endorsed by, or connected to mini-yifan or DeepSeek AI.
+
+Changes made by this fork since upstream 0.3.4 are listed in [README.md](README.md): a physical microphone picker for wake-word spotting and voice input, an optional bridge to DeepSeek Harness's official speech recognition, and three additional speech-output backends (Xiaomi MiMo V2.5 preset voices, OpenAI-compatible custom endpoints, and a minimal bridge to DeepSeek Harness's official speech synthesis). Those changes are released under the same MIT License.
+
+Third-party components and their licenses, as disclosed by upstream, follow below.
+
+---
 # Third-party notices
 
 This project is an unofficial plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and includes code and assets derived from third-party sources. Their licenses are reproduced below as required. This project itself is licensed under [MIT](LICENSE).
