@@ -118,6 +118,8 @@ function boot(extra: {
   const sessions = new Map<string, { events: EventRow[]; header: { cwd: string; agentPreset: string } }>()
   const pins: Harness['pins'] = []
   const listItems: Row[] = []
+  /** Official Workspace records created in this harness, mapped to their directory. */
+  const workspacePaths = new Map<string, string>()
   let promptGate = Promise.resolve()
   let releasePrompt = () => {}
   let cancelGate: Promise<void> | undefined
@@ -149,11 +151,11 @@ function boot(extra: {
     },
   ]
   /** The stored body of one Session: seeded on first create or resolve, as persistence would. */
-  const seedSession = (sessionId: string): void => {
+  const seedSession = (sessionId: string, cwd = listItems.find((item) => item.sessionId === sessionId)?.cwd ?? orb): void => {
     if (sessions.has(sessionId)) return
     sessions.set(sessionId, {
       events: sessionId === 'session-keep' ? replay : [],
-      header: { cwd: orb, agentPreset: 'computer-use' },
+      header: { cwd, agentPreset: 'computer-use' },
     })
   }
   const ctx = {
@@ -165,7 +167,9 @@ function boot(extra: {
     workspaceController: {
       async create(request: { path: string }) {
         calls.workspace = request
-        return { workspace: { workspaceId: 'ws-orb' } }
+        const workspaceId = workspacePaths.size === 0 ? 'ws-orb' : `ws-orb-${workspacePaths.size + 1}`
+        workspacePaths.set(workspaceId, request.path)
+        return { workspace: { workspaceId } }
       },
     },
     sessionController: {
@@ -180,7 +184,7 @@ function boot(extra: {
           return { sessionId: named }
         }
         const sessionId = `session-new-${calls.create.length}`
-        seedSession(sessionId)
+        seedSession(sessionId, workspacePaths.get(request.workspaceId ?? '') ?? orb)
         return { sessionId }
       },
       // Resolve or resume one existing Session: the live Agent, or the resumed one.
@@ -457,6 +461,101 @@ describe('ball control socket', { concurrency: 1 }, () => {
       assert.equal(harness.calls.create.length, 2, 'a conversation with a turn gets a fresh one')
     } finally {
       client.socket.destroy()
+    }
+  })
+
+  it('switches workspace even when the current conversation is still a blank draft', async () => {
+    const harness = boot()
+    const client = await connect(harness.runtime)
+    const target = join(home, 'workspace-target')
+    mkdirSync(target, { recursive: true })
+    try {
+      // The ball starts on a blank draft in the default workspace.
+      client.send({ type: 'new' })
+      await waitFor(() => client.messages.some((message) => message.type === 'session'))
+      const before = (client.messages.find((message) => message.type === 'session') as { sessionId: string }).sessionId
+      assert.equal(harness.calls.create.length, 1)
+      assert.equal(harness.calls.workspace?.path, orb)
+      // The official list marks that never-prompted conversation as blank.
+      harness.listItems.push({ sessionId: before, cwd: orb, origin: 'user', blank: true, projections: { values: { agentPreset: 'computer-use' } } })
+
+      await harness.runtime.setWorkspaceDirectory(target)
+
+      // The switch must mint a fresh conversation in the new directory; blank reuse
+      // would leave the old session (and its cwd) in place.
+      assert.equal(harness.calls.create.length, 2, 'switching workspace must create a session')
+      assert.equal(harness.calls.workspace?.path, target)
+      const afterId = JSON.parse(readFileSync(join(home, 'dsh-orb', 'floating-session.json'), 'utf8')).sessionId as string
+      assert.notEqual(afterId, before)
+      assert.equal(harness.listItems[0]?.sessionId, before)
+
+      // A prompt goes to the new session in the new workspace.
+      client.send({ type: 'prompt', text: '读一下新目录' })
+      await waitFor(() => harness.calls.prompt.length === 1)
+      assert.equal(harness.calls.prompt[0]?.sessionId, afterId)
+      assert.equal(harness.calls.create.at(-1)?.workspaceId, 'ws-orb-2')
+    } finally {
+      client.socket.destroy()
+      harness.runtime.halt()
+    }
+  })
+
+  it('switches workspace from an existing conversation that already has turns', async () => {
+    const harness = boot()
+    const client = await connect(harness.runtime)
+    const target = join(home, 'workspace-target-active')
+    mkdirSync(target, { recursive: true })
+    try {
+      client.send({ type: 'prompt', text: '你好' })
+      await waitFor(() => harness.calls.prompt.length === 1)
+      const before = harness.calls.prompt[0]?.sessionId
+      assert.ok(before)
+      assert.equal(harness.calls.create.length, 1)
+      // A completed turn is no longer a blank draft: the conversation already has history.
+      // The mock list only reports a session after its first turn settles.
+      await waitFor(() => client.messages.some((message) => message.type === 'turn' && message.running === true))
+      const beforeEnd = client.messages.length
+      harness.inject(before, { type: 'turn/end', seq: 1, data: { turn: 1 } })
+      await waitFor(() => client.messages.slice(beforeEnd).some((message) => message.type === 'turn' && message.running === false))
+      await harness.runtime.setWorkspaceDirectory(target)
+      assert.equal(harness.calls.create.length, 2, 'switching workspace must create a session')
+      assert.equal(harness.calls.workspace?.path, target)
+      const afterId = JSON.parse(readFileSync(join(home, 'dsh-orb', 'floating-session.json'), 'utf8')).sessionId as string
+      assert.notEqual(afterId, before)
+      assert.equal(harness.calls.create.at(-1)?.workspaceId, 'ws-orb-2')
+    } finally {
+      client.socket.destroy()
+      harness.runtime.halt()
+    }
+  })
+
+  it('does not restore a saved conversation from a previous workspace after switching', async () => {
+    const harness = boot()
+    const target = join(home, 'workspace-target-restart')
+    mkdirSync(target, { recursive: true })
+    mkdirSync(join(home, 'dsh-orb'), { recursive: true })
+    writeFileSync(join(home, 'dsh-orb', 'floating-session.json'), `${JSON.stringify({ sessionId: 'session-restored-old' })}\n`)
+    // The stored pointer names a conversation in the default workspace.
+    harness.listItems.push({
+      sessionId: 'session-restored-old',
+      cwd: orb,
+      origin: 'user',
+      projections: { values: { agentPreset: 'computer-use', title: '旧工作区' } },
+    })
+    harness.store.setWorkspaceDirectory(target)
+    const client = await connect(harness.runtime)
+    try {
+      client.send({ type: 'prompt', text: '继续' })
+      await waitFor(() => harness.calls.prompt.length > 0)
+      // The old pointer must not be resumed as the active conversation in the new directory.
+      assert.equal(harness.calls.resolve.includes('session-restored-old'), true, 'old session was inspected')
+      assert.notEqual(harness.calls.prompt.at(-1)?.sessionId, 'session-restored-old')
+      assert.equal(harness.calls.create.length, 1)
+      assert.equal(harness.calls.workspace?.path, target)
+      assert.equal(harness.calls.create[0]?.workspaceId, 'ws-orb')
+    } finally {
+      client.socket.end()
+      harness.runtime.halt()
     }
   })
 

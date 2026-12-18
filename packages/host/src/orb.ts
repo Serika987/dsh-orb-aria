@@ -1244,8 +1244,15 @@ export class OrbRuntime {
     const workspaceId = await this.workspaceId()
     const saved = await readSavedSession(this.sessionFile)
     if (saved !== undefined) {
-      if (await this.openConversation(saved)) return this.adopt(saved)
-      console.error('dsh-orb: saved session cannot be opened; creating a new one')
+      if (await this.openConversation(saved)) {
+        if (this.sessionInCurrentWorkspace(saved)) return this.adopt(saved)
+        // A pointer left behind by an older build can still name a conversation in the
+        // previous workspace (for example after switching while the draft was blank).
+        // Resuming it would silently keep every new turn in the old directory.
+        console.error(`dsh-orb: saved session ${saved} belongs to another workspace; creating a new one`)
+      } else {
+        console.error('dsh-orb: saved session cannot be opened; creating a new one')
+      }
       await rm(this.sessionFile, { force: true })
     }
     const session = await this.ctx.sessionController.create({
@@ -1253,6 +1260,13 @@ export class OrbRuntime {
       agentPreset: 'computer-use',
     })
     return this.adopt(session.sessionId)
+  }
+
+  /** True when the live/resumed session's header still points at the configured workspace. */
+  private sessionInCurrentWorkspace(sessionId: string): boolean {
+    const cwd = this.ctx.sessions.get(sessionId)?.header?.cwd
+    if (typeof cwd !== 'string' || cwd === '') return false
+    return resolve(cwd) === resolve(this.store.workspaceDirectory())
   }
 
   /**
@@ -2446,7 +2460,10 @@ export class OrbRuntime {
     this.workspaceTask = undefined
     try {
       if (this.sessionId !== undefined) {
-        await this.newSession()
+        // A workspace change must always mint a conversation in the new directory.
+        // Blank-draft reuse would keep the old session (and its cwd) in place, which is
+        // why switching from a fresh or empty chat used to leave the ball in the old workspace.
+        await this.newSession({ forceNew: true })
       } else {
         // The saved pointer would otherwise resume the old session on the next launch.
         await rm(this.sessionFile, { force: true })
@@ -2823,13 +2840,14 @@ export class OrbRuntime {
     this.finishTurn()
   }
 
-  private async newSession(): Promise<void> {
+  private async newSession(options: { readonly forceNew?: boolean } = {}): Promise<void> {
     this.failQuestion('ask_user_question was aborted before the user answered', 'ASK_ABORTED')
     this.handApprovalBack()
     // Aligned with the main window's reuseOrCreateBlank(): pressing New Chat inside a
     // conversation that has not started a turn keeps the user on it. Minting one on every press
     // is what filled profiles with empty "untitled" conversations nothing could open or delete.
-    if (await this.currentIsBlank()) {
+    // A workspace switch is the exception: a blank draft still belongs to the old workspace.
+    if (!options.forceNew && await this.currentIsBlank()) {
       this.resetTranscript()
       await this.publishChrome()
       return
