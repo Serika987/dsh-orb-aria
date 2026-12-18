@@ -4,28 +4,47 @@
 
 English | [中文](README.md)
 
-> **Unofficial fork notice** — Aria Orb is an **unofficial voice-enhanced fork** of [dsh-orb](https://github.com/mini-yifan/dsh-orb-cordis), based on upstream `0.3.4` (tag `plugin-v0.3.4`). The original project is maintained by mini-yifan as an individual; it is not affiliated with, endorsed by, or connected to this repository or to DeepSeek AI. DeepSeek, the DeepSeek logo, and the DeepSeek avatar artwork belong to DeepSeek AI; they appear here only as the default ball avatar shipped by the upstream project. The upstream MIT licence and third-party notices are kept unchanged.
+> **Unofficial fork**: Aria Orb is an unofficial fork of [dsh-orb](https://github.com/mini-yifan/dsh-orb-cordis), based on upstream `0.3.4`. It is not affiliated with, endorsed by, or connected to the original author or to DeepSeek AI.
 
-Aria Orb is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh) floating ball that **listens and speaks the way you choose**. It keeps all of upstream's Computer Use and dual-track agent capabilities — quick visible actions run in place, long tasks go to a background coding session, and the ball shares conversations, permissions and model settings with the main window — and extends the voice pipeline from "follow the system default + local/Qwen output" to freely selectable pieces: **pick any physical microphone, delegate recognition to the official ASR service, and speak through MiMo preset voices or any OpenAI-compatible TTS endpoint**.
+## Why this fork?
 
-Everything upstream offers — hover/click/drag, the native in-ball conversation view, dual-track agents, the selection toolbar, Orb Mesh interconnect and background desktop mode — is still here; see the sections below.
+Upstream dsh-orb keeps its voice features deliberately small today: the microphone follows the system default, recognition uses only the bundled local SenseVoice model, speech output is either the local model or Qwen with fixed voices and models, and there is no custom endpoint or third-party TTS (see upstream's [voice output design](https://github.com/mini-yifan/dsh-orb-cordis/blob/main/docs/09-voice-tts.md)).
 
-## Changes from upstream
+We wanted to choose for ourselves **how the ball listens and how it speaks**, so we made Aria Orb: **everything from upstream stays the same — only the voice parts become selectable.**
 
-### Voice input
+## What is different?
 
-- **Physical microphone picker**: choose any active capture device under **Settings → Floating ball → Voice → Microphone device**; the system default is still the default. Wake-word spotting and voice input share the selected device. Both the native Windows capture helper (WASAPI + AEC3) and the `node-cpal` fallback open devices by ID; the device list is enumerated by the voice child and refreshes when devices come and go.
-- **Official speech recognition**: a new **Recognition method** choice. In official mode the plugin only cuts phrases with the local Silero VAD, turns each segment into canonical WAV and hands it to DSH's `speechToText` service, reusing the recognizer and account chosen in official settings (such as `deepseek-asr` or `sensevoice-local`). The bundled local SenseVoice recognizer remains available.
+| | Upstream dsh-orb 0.3.4 | Aria Orb |
+|---|---|---|
+| **Microphone** | System default only | Pick any physical microphone; wake-word spotting and voice input share it |
+| **Speech recognition** | Bundled local SenseVoice only | Local SenseVoice, or hand phrases to DeepSeek Harness's official speech-recognition service |
+| **Speech output** | Local model or Qwen, one of two | Pick any of five: local model, Qwen, **MiMo preset voices**, **custom endpoint**, **official speech synthesis** |
+| **Everything else** | — | Identical to upstream: Computer Use, dual-track agents, the in-ball chat, the selection toolbar, multi-device interconnect and more |
 
-### Speech output
+The three new output backends in plain words:
 
-- **MiMo V2.5 preset voices (streaming)**: the new **MiMo** backend calls Xiaomi MiMo's OpenAI-chat-format streaming endpoint (`mimo-v2.5-tts`, `audio.format=pcm16`, SSE chunks, 24 kHz PCM16LE) and starts playing as soon as the first audio arrives. Only the official preset voices are offered (冰糖, 茉莉, 苏打, 白桦, Mia, Chloe, Milo, Dean, `mimo_default`), with an optional natural-language style instruction sent as the `user` message and never read aloud. **Voice design and voice cloning are not supported.** The API key is stored in the local voice settings (`orb-voice.json`) the same way as the existing Qwen key and is never logged; the endpoint defaults to the official one and can be pointed at a compatible gateway.
-- **OpenAI-compatible custom TTS**: any service implementing `POST /audio/speech` can be configured with its URL, API key (optional), model, voice and response format (WAV / PCM 16-bit), with streaming playback and stop/cancel support. Unsupported bodies such as MP3 are rejected with a clear message.
-- **Official speech synthesis**: a minimal bridge to DSH's official `textToSpeech` registry that reuses the official synthesizer, voice and account and only streams PCM playback; the official read-aloud UI is not enabled. It requires the current DSH to mount `text-to-speech` and `text-to-speech-deepseek` (or another official synthesizer); when none is mounted the settings page explains why it is unavailable.
+- **MiMo**: speaks with Xiaomi MiMo V2.5 preset voices (冰糖, 茉莉, 苏打, 白桦, Mia, Chloe and more) as the audio streams in, and you can add a one-line style request such as "speak a little more cheerfully". Voice design and cloning are not supported. Needs your own Xiaomi MiMo API key.
+- **Custom endpoint**: any TTS service that speaks the OpenAI `/audio/speech` protocol works — enter its URL and a voice (model name optional). Local or cloud; WAV or 16-bit PCM responses play.
+- **Official speech synthesis**: reuses DeepSeek Harness's own TTS synthesizer and account, with no extra key. Your DSH needs the official `text-to-speech` service mounted.
 
-### Unchanged
+Where to switch: **Settings → Floating ball → Voice**. Recognition is either "Plugin-local SenseVoice" or "Official speech-to-text"; the speech backend is one of the five; the microphone is chosen under "Microphone" and still follows the system by default. Anything you do not change stays as before, and existing voice settings files keep working. API keys are stored only in the local voice settings, as upstream does.
 
-Local Matcha speech, Qwen speech, wake words, interjection and dismiss phrases, echo cancellation, Computer Use, dual-track agents and model selection all behave as before, and existing voice settings files are reused as-is. New output backends are selected only under **Settings → Floating ball → Voice → Speech backend**; the factory default is still the local model.
+## Install
+
+**Not yet published to npm or GitHub Releases** — build from source. The package name is `dsh-orb-aria`, so it will not overwrite upstream; do not use `dsh plugin add dsh-orb`, which is upstream's name.
+
+```sh
+pnpm install
+pnpm build
+pnpm --filter dsh-orb-aria run pack        # produces ./dsh-orb-aria-<version>.tgz
+dsh plugin add ./dsh-orb-aria-<version>.tgz
+```
+
+Do not enable upstream and Aria Orb in the same DSH at once (both register the same plugins). Only Windows x64 has been exercised so far, and the clean-clone-to-tarball flow is not verified yet; see "Build from source" below for details.
+
+## Relationship with upstream
+
+Aria Orb follows [mini-yifan/dsh-orb-cordis](https://github.com/mini-yifan/dsh-orb-cordis); the fork's changes sit in the voice-related modules. It is not an official project and does not speak for upstream: report fork-specific problems in this repository's issues, and feel free to raise problems that also exist upstream there as well. Sync details are at the end of this document.
 
 ## The floating ball
 
@@ -105,11 +124,7 @@ Helper (its own downloaded Electron, isolated userData)
 - macOS (Apple Silicon / Intel) or Windows x64. Linux loads the plugin but does not create a ball — background code sessions still work.
 - Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0` (only for building from source).
 
-## Install
-
-> **Release status** — Aria Orb is currently a source-level fork and has **not been published to the npm registry or GitHub Releases**. Do not use `dsh plugin add dsh-orb` to install this fork: that name belongs to upstream and does not contain these voice changes. This repository uses the separate package name `dsh-orb-aria`, so it will not overwrite an installed upstream `dsh-orb`.
-
-### From source
+### Build from source
 
 Requires Node.js `^22.19.0 || >=24.0.0` and pnpm `11.7.0`.
 
@@ -148,6 +163,25 @@ The design documents this plugin was built from live in [docs/](docs/) — feasi
 
 - **Fork-specific**: only Windows x64 has been exercised in practice (physical microphone, official ASR, MiMo / custom / official TTS); the macOS paths are inherited from upstream and have not been separately verified. The MiMo and official TTS backends were verified with loopback fake servers / a fake service and unit tests; the development machine has no MiMo key, so no real billed call has been made. Try a short text first to confirm endpoint, voice and key before relying on them.
 - **Known upstream issues**: open upstream issues (e.g. voice child ONNX thread usage, Bluetooth TTS truncation) are not addressed in Aria Orb yet; see the [upstream issue list](https://github.com/mini-yifan/dsh-orb-cordis/issues).
+
+## Detailed changes
+
+Technical notes on the changes from upstream `0.3.4`, for when you want implementation details or are troubleshooting.
+
+### Voice input
+
+- **Physical microphone picker**: choose any active capture device under **Settings → Floating ball → Voice → Microphone device**; the system default is still the default. Wake-word spotting and voice input share the selected device. Both the native Windows capture helper (WASAPI + AEC3) and the `node-cpal` fallback open devices by ID; the device list is enumerated by the voice child and refreshes when devices come and go.
+- **Official speech recognition**: a new **Recognition method** choice. In official mode the plugin only cuts phrases with the local Silero VAD, turns each segment into canonical WAV and hands it to DSH's `speechToText` service, reusing the recognizer and account chosen in official settings (such as `deepseek-asr` or `sensevoice-local`). The bundled local SenseVoice recognizer remains available.
+
+### Speech output
+
+- **MiMo V2.5 preset voices (streaming)**: the new **MiMo** backend calls Xiaomi MiMo's OpenAI-chat-format streaming endpoint (`mimo-v2.5-tts`, `audio.format=pcm16`, SSE chunks, 24 kHz PCM16LE) and starts playing as soon as the first audio arrives. Only the official preset voices are offered (冰糖, 茉莉, 苏打, 白桦, Mia, Chloe, Milo, Dean, `mimo_default`), with an optional natural-language style instruction sent as the `user` message and never read aloud. **Voice design and voice cloning are not supported.** The API key is stored in the local voice settings (`orb-voice.json`) the same way as the existing Qwen key and is never logged; the endpoint defaults to the official one and can be pointed at a compatible gateway.
+- **OpenAI-compatible custom TTS**: any service implementing `POST /audio/speech` can be configured with its URL, API key (optional), model, voice and response format (WAV / PCM 16-bit), with streaming playback and stop/cancel support. Unsupported bodies such as MP3 are rejected with a clear message.
+- **Official speech synthesis**: a minimal bridge to DSH's official `textToSpeech` registry that reuses the official synthesizer, voice and account and only streams PCM playback; the official read-aloud UI is not enabled. It requires the current DSH to mount `text-to-speech` and `text-to-speech-deepseek` (or another official synthesizer); when none is mounted the settings page explains why it is unavailable.
+
+### Unchanged
+
+Local Matcha speech, Qwen speech, wake words, interjection and dismiss phrases, echo cancellation, Computer Use, dual-track agents and model selection all behave as before, and existing voice settings files are reused as-is. New output backends are selected only under **Settings → Floating ball → Voice → Speech backend**; the factory default is still the local model.
 
 ## Relationship to DeepSeek Harness
 

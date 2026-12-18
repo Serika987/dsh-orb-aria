@@ -4,28 +4,47 @@
 
 [English](README.en.md) | 中文
 
-> **非官方改版声明** — Aria Orb 是 [dsh-orb](https://github.com/mini-yifan/dsh-orb-cordis) 的**非官方改版（fork）**，基于上游 `0.3.4`（tag `plugin-v0.3.4`）修改而来。原项目由 mini-yifan 个人维护，与本仓库及 DeepSeek AI 均无隶属、认可或合作关系。DeepSeek 名称、Logo 与头像素材归 DeepSeek AI 所有，此处仅作为上游项目自带的默认球头像使用。原项目的 MIT 许可证与第三方声明在本仓库原样保留。
+> **非官方改版**：Aria Orb 是 [dsh-orb](https://github.com/mini-yifan/dsh-orb-cordis) 的非官方分支（fork），基于上游 `0.3.4` 修改，与原项目作者及 DeepSeek AI 均无隶属、认可或合作关系。
 
-Aria Orb 是一个**会听、会说，也让你自己决定「用什么听、用什么说」**的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）悬浮球。它完整保留上游的 Computer Use 与双轨 Agent 能力——看得见的操作当场执行，耗时任务派给后台代码会话，球内对话、权限、模型设置都与主窗口共享——并在此基础上把语音链路从「跟随系统默认 + 本地/千问两套播报」扩展为可自由选择：**指定物理麦克风、接入官方语音识别、用 MiMo 预置音色或任意 OpenAI 兼容端点播报**。
+## 为什么有这个分支？
 
-上游已有的功能——悬停/单击/拖动、球内原生对话、双轨 Agent、划词工具条、互联（Orb Mesh）、后台桌面模式——全部保留，见下文各节。
+原版 dsh-orb 的语音功能目前比较克制：麦克风跟随系统默认，语音识别只用本地 SenseVoice，播报只能在本地模型和千问之间二选一，音色和模型都是固定的，也没有开放自定义接口或其它厂商的 TTS（参见上游的[语音播报设计](https://github.com/mini-yifan/dsh-orb-cordis/blob/main/docs/09-voice-tts.md)）。
 
-## 相对上游的改动
+我们想自己决定「用什么听、用什么说」，所以做了 Aria Orb：**原版的全部功能保持不变，只把语音这一块做成可选的。**
 
-### 语音输入
+## 和原版有什么不同？
 
-- **物理麦克风选择**：在「设置 → 悬浮球 → 语音 → 麦克风设备」里选择任意已激活的录音设备，默认仍跟随系统；唤醒与语音输入使用同一支麦克风。Windows 原生采集助手（WASAPI + AEC3）与 `node-cpal` 回退路径都按设备 ID 打开，设备列表由语音子进程枚举，插拔后自动刷新。
-- **官方语音识别**：新增「识别方式」选项。选「官方语音识别」时，插件只用本地 VAD（Silero）切分语音，每段转成规范 WAV 后交给 DSH 的 `speechToText` 服务，沿用官方设置里选定的识别器与账号（如 `deepseek-asr` 或 `sensevoice-local`）；也可继续使用插件自带的本地 SenseVoice。
+| | 原版 dsh-orb 0.3.4 | Aria Orb |
+|---|---|---|
+| **麦克风** | 只能跟随系统默认 | 可以指定任意一支物理麦克风，唤醒和语音输入共用 |
+| **语音识别** | 只用插件自带的本地 SenseVoice | 本地 SenseVoice，或交给 DeepSeek Harness 的官方语音识别服务 |
+| **语音播报** | 本地模型或千问，二选一 | 五种任选：本地模型、千问、**MiMo 预置音色**、**自定义接口**、**官方语音合成** |
+| **其他功能** | — | 和原版完全一样：Computer Use、双轨 Agent、球内对话、划词工具条、多设备互联等全部保留 |
 
-### 语音播报
+新增的三种播报方式，用大白话说：
 
-- **MiMo V2.5 预置音色（流式）**：新增「MiMo」播报方式，调用小米 MiMo 的 OpenAI 聊天格式流式接口（`mimo-v2.5-tts`，`audio.format=pcm16`，SSE 分片，24 kHz PCM16LE），首块音频到达即开始播放。仅支持官方预置音色（冰糖、茉莉、苏打、白桦、Mia、Chloe、Milo、Dean、`mimo_default`），可选填自然语言风格指令（放在 `user` 消息里，不会被朗读）；**不提供**音色设计与音色克隆。API Key 与原有千问 Key 一样保存在本机语音设置（`orb-voice.json`）中，不写入日志；接口地址默认官方，可改为兼容网关。
-- **OpenAI 兼容自定义 TTS**：可填写任意兼容 `POST /audio/speech` 的服务地址、API Key（可留空）、模型名、音色与返回格式（WAV / PCM 16 位），支持流式播放与停止取消；MP3 等不支持的返回格式会给出明确提示。
-- **官方语音合成**：最小化接入 DSH 官方 `textToSpeech` 注册表，沿用官方设置里的合成器、音色与账号，只做 PCM 流式播放，不启用官方朗读 UI。需要当前 DSH 挂载了 `text-to-speech` 与 `text-to-speech-deepseek`（或其它官方合成器）；未挂载时设置页会显示不可用原因。
+- **MiMo**：用小米 MiMo V2.5 的预置音色朗读（冰糖、茉莉、苏打、白桦、Mia、Chloe 等），边生成边播放，还可以写一句风格要求，比如「用轻快一点的语气」。不支持音色设计或克隆。需要填自己的小米 MiMo API Key。
+- **自定义接口**：只要你的 TTS 服务兼容 OpenAI 的 `/audio/speech`，填上地址、音色（模型名可选）就能用；本地服务或云端服务都行，返回 WAV 或 16 位 PCM 就能播。
+- **官方语音合成**：直接复用 DeepSeek Harness 自己的官方 TTS 合成器和账号，不需要额外配 Key；前提是你的 DSH 已经挂载了官方 `text-to-speech` 服务。
 
-### 原样保留
+在哪里切换？**设置 → 悬浮球 → 语音**。识别方式在「插件本地 SenseVoice」和「官方语音识别」之间选，播报方式在五种里选；麦克风在「麦克风设备」里指定，默认仍是跟随系统。没改的设置保持原样，原来的语音配置可以直接沿用。API Key 和原版一样，只保存在本机的语音配置里。
 
-本地 Matcha 播报、千问播报、唤醒词、插话与退下口令、回声过滤、Computer Use、双轨 Agent、模型选择等原有功能与设置均保持不变，旧的语音配置文件可以直接沿用。新增的播报方式只在「设置 → 悬浮球 → 语音 → 播报方式」里选择，出厂默认仍是本地模型。
+## 安装
+
+**目前还没有发布到 npm 或 GitHub Releases**，需要从源码构建。包名是 `dsh-orb-aria`，不会覆盖原版；也请不要用 `dsh plugin add dsh-orb`，那是原版的名字。
+
+```sh
+pnpm install
+pnpm build
+pnpm --filter dsh-orb-aria run pack        # 生成 ./dsh-orb-aria-<版本>.tgz
+dsh plugin add ./dsh-orb-aria-<版本>.tgz
+```
+
+同一个 DSH 里不要同时启用原版和 Aria Orb（两者会注册相同的插件）。目前只在 Windows x64 上实际验证过；从干净克隆到独立安装包的完整流程也还没有验证，详细步骤见下文「从源码构建安装」。
+
+## 和上游的关系
+
+Aria Orb 跟随 [mini-yifan/dsh-orb-cordis](https://github.com/mini-yifan/dsh-orb-cordis) 更新，改版内容集中在语音相关的几个模块。它不是官方项目，也不代表上游立场；发现改版自身的问题请提到本仓库的 issue，原版已有的问题欢迎同时反馈给上游。详细同步方法见文末。
 
 ## 悬浮球
 
@@ -105,10 +124,6 @@ Helper（自带的下载版 Electron，独立 userData）
 - macOS（Apple Silicon / Intel）或 Windows x64。Linux 会加载插件但不建球——后台代码会话仍可用。
 - Node.js `^22.19.0 || >=24.0.0` 与 pnpm `11.7.0`（仅从源码构建时需要）。
 
-## 安装
-
-> **发布状态** — Aria Orb 目前是源码级改版，**尚未发布到 npm registry 或 GitHub Releases**。请不要用 `dsh plugin add dsh-orb` 来安装本改版：那个名字是上游原版，不含这里的语音改动。本仓库使用独立包名 `dsh-orb-aria`，不会覆盖已安装的上游 `dsh-orb`。
-
 ### 从源码构建安装
 
 需要 Node.js `^22.19.0 || >=24.0.0` 与 pnpm `11.7.0`。
@@ -148,6 +163,25 @@ pnpm build       # 构建全部包并装配 bundle
 
 - **Aria Orb 改版特有**：目前只在 Windows x64 上实际运行验证过（物理麦克风、官方 ASR、MiMo/自定义/官方 TTS）；macOS 路径沿用上游代码，未单独验证。MiMo 与官方 TTS 的后端代码通过回环假服务器/假服务与单元测试验证，开发机未配置 MiMo Key，因此未做过真实计费调用；首次使用请先在小文本上确认端点、音色与 Key 可用。
 - **上游已知问题**：上游的开放 issue（如语音子进程 ONNX 线程占用、蓝牙 TTS 截断等）在 Aria Orb 中尚未处理，见 [上游 issue 列表](https://github.com/mini-yifan/dsh-orb-cordis/issues)。
+
+## 详细改动说明
+
+以下是相对上游 `0.3.4` 的技术细节，想了解实现或排查问题时再看。
+
+### 语音输入
+
+- **物理麦克风选择**：在「设置 → 悬浮球 → 语音 → 麦克风设备」里选择任意已激活的录音设备，默认仍跟随系统；唤醒与语音输入使用同一支麦克风。Windows 原生采集助手（WASAPI + AEC3）与 `node-cpal` 回退路径都按设备 ID 打开，设备列表由语音子进程枚举，插拔后自动刷新。
+- **官方语音识别**：新增「识别方式」选项。选「官方语音识别」时，插件只用本地 VAD（Silero）切分语音，每段转成规范 WAV 后交给 DSH 的 `speechToText` 服务，沿用官方设置里选定的识别器与账号（如 `deepseek-asr` 或 `sensevoice-local`）；也可继续使用插件自带的本地 SenseVoice。
+
+### 语音播报
+
+- **MiMo V2.5 预置音色（流式）**：新增「MiMo」播报方式，调用小米 MiMo 的 OpenAI 聊天格式流式接口（`mimo-v2.5-tts`，`audio.format=pcm16`，SSE 分片，24 kHz PCM16LE），首块音频到达即开始播放。仅支持官方预置音色（冰糖、茉莉、苏打、白桦、Mia、Chloe、Milo、Dean、`mimo_default`），可选填自然语言风格指令（放在 `user` 消息里，不会被朗读）；**不提供**音色设计与音色克隆。API Key 与原有千问 Key 一样保存在本机语音设置（`orb-voice.json`）中，不写入日志；接口地址默认官方，可改为兼容网关。
+- **OpenAI 兼容自定义 TTS**：可填写任意兼容 `POST /audio/speech` 的服务地址、API Key（可留空）、模型名、音色与返回格式（WAV / PCM 16 位），支持流式播放与停止取消；MP3 等不支持的返回格式会给出明确提示。
+- **官方语音合成**：最小化接入 DSH 官方 `textToSpeech` 注册表，沿用官方设置里的合成器、音色与账号，只做 PCM 流式播放，不启用官方朗读 UI。需要当前 DSH 挂载了 `text-to-speech` 与 `text-to-speech-deepseek`（或其它官方合成器）；未挂载时设置页会显示不可用原因。
+
+### 原样保留
+
+本地 Matcha 播报、千问播报、唤醒词、插话与退下口令、回声过滤、Computer Use、双轨 Agent、模型选择等原有功能与设置均保持不变，旧的语音配置文件可以直接沿用。新增的播报方式只在「设置 → 悬浮球 → 语音 → 播报方式」里选择，出厂默认仍是本地模型。
 
 ## 与 DeepSeek Harness 的关系
 
