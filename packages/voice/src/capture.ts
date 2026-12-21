@@ -12,6 +12,17 @@ import { fileURLToPath } from 'node:url'
 
 const TARGET_RATE = 16000
 const READY_MS = 5000
+/**
+ * Delay before reopening node-cpal after a failure. The first attempt is quick because
+ * most failures are a transient buffer or endpoint glitch; repeated failures back off
+ * up to fifteen seconds so a missing device does not become a busy retry loop.
+ */
+export const CPAL_RETRY_MS = [500, 1000, 2000, 4000, 8000, 15_000] as const
+
+export function captureRetryDelayMs(failures: number): number {
+  const index = Math.max(0, Math.min(Math.trunc(failures), CPAL_RETRY_MS.length - 1))
+  return CPAL_RETRY_MS[index] ?? CPAL_RETRY_MS[CPAL_RETRY_MS.length - 1]
+}
 
 export type CaptureFailure = 'mic-denied' | 'no-device' | 'unavailable' | 'failed' | 'crashed'
 
@@ -107,7 +118,10 @@ export class NativeCapture implements CaptureSource {
     child.on('error', (error) => {
       this.fail(handlers, 'failed', error.message)
     })
-    child.on('exit', () => {
+    // Wait for `close`, which is emitted after stderr has been drained. `exit` can fire
+    // before the helper's final `{"event":"error"}` line is read, which used to turn a
+    // clear `mic-denied` into a generic crash and bypass the permission handling.
+    child.on('close', () => {
       if (this.settled || this.reportedError) return
       this.fail(handlers, 'crashed', 'capture exited before ready')
     })
@@ -176,21 +190,47 @@ export class CpalCapture implements CaptureSource {
           handlers.onPcm(mono)
         },
         (error: unknown) => {
+          if (this.closed) return
           const message = error instanceof Error ? error.message : String(error)
-          if (message.includes('underrun') || message.includes('overrun')) {
-            try { stream.play() } catch { /* the next error reports the real failure */ }
+          if (errorCode(error) === 'XRUN' || message.includes('underrun') || message.includes('overrun')) {
+            // An XRUN is a dropped buffer, not a dead endpoint. The callback keeps
+            // delivering after it, and replaying a stream that was closed in the
+            // meantime would act on a capture this instance no longer owns.
+            try {
+              this.stream?.play()
+            } catch (playError) {
+              this.fail(handlers, 'failed', errorMessage(playError))
+            }
             return
           }
-          handlers.onFailure('failed', message)
+          this.fail(handlers, errorCode(error) === 'PERMISSION_DENIED' ? 'mic-denied' : 'failed', message)
         },
       )
-      handlers.onReady({ aec: false, ...(deviceName ? { device: deviceName } : {}) })
-      stream.play()
+      // A synchronous error callback during buildInputStream has already reported
+      // the failure and closed this instance; do not start or announce that stream.
+      if (this.closed) {
+        try { stream.close() } catch { /* already closed by the failing callback */ }
+        return
+      }
       this.stream = stream
+      stream.play()
+      if (this.closed) {
+        try { stream.close() } catch { /* already closed by the failing callback */ }
+        return
+      }
+      handlers.onReady({ aec: false, ...(deviceName ? { device: deviceName } : {}) })
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      handlers.onFailure('failed', message)
+      this.fail(handlers, errorCode(error) === 'PERMISSION_DENIED' ? 'mic-denied' : 'failed', errorMessage(error))
     }
+  }
+
+  private fail(handlers: CaptureHandlers, reason: CaptureFailure, message: string): void {
+    if (this.closed) return
+    this.closed = true
+    const stream = this.stream
+    this.stream = undefined
+    try { stream?.close() } catch { /* the device may already be gone */ }
+    handlers.onFailure(reason, message)
   }
 
   close(): void {
@@ -199,6 +239,15 @@ export class CpalCapture implements CaptureSource {
     this.stream = undefined
     try { stream?.close() } catch { /* the device may already be gone */ }
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function errorCode(error: unknown): string | undefined {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+  return typeof code === 'string' ? code : undefined
 }
 
 function toMono(data: Float32Array, channels: number): Float32Array {

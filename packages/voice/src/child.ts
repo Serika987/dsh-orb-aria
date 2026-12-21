@@ -24,7 +24,7 @@ import { decodePcm16Base64 } from './mimo-tts.ts'
 import { DEFAULT_QWEN_SPEED, DEFAULT_QWEN_VOICE } from './qwen.ts'
 import { isRecoverableSpeakerError } from './speaker.ts'
 import { DEFAULT_TTS_VOLUME, scaledSample } from './volume.ts'
-import { captureBinary, CpalCapture, NativeCapture, type CaptureSource } from './capture.ts'
+import { captureBinary, captureRetryDelayMs, CpalCapture, NativeCapture, type CaptureSource } from './capture.ts'
 import { type AsrBackend, type VoiceSettings } from './settings.ts'
 
 const require = createRequire(import.meta.url)
@@ -271,7 +271,7 @@ function loadNative(): Native | undefined {
   }
 }
 
-class Engine {
+export class Engine {
   private mode: ListenMode = 'off'
   private settings: VoiceSettings | undefined
   private paths: ConfigureMessage['paths']
@@ -305,7 +305,15 @@ class Engine {
   /** Native capture has been ready at least once; a failure after that is retried. */
   private nativeReady = false
   private captureFailures: number[] = []
+  /** node-cpal failures since its last healthy stretch, for bounded retry backoff. */
+  private cpalFailures = 0
+  /** When the current capture reported ready, so a healthy stream clears the cpal backoff. */
+  private captureOpenedAt = 0
+  /** A denied permission is not retried until the settings are saved again. */
+  private captureDenied = false
   private relaunchTimer: ReturnType<typeof setTimeout> | undefined
+  /** Which source the pending {@link relaunchTimer} belongs to. */
+  private retryKind: 'native' | 'cpal' | undefined
   private spoken: SpokenLine[] = []
   private audioHost: any
   private ttsWorker: Worker | undefined
@@ -336,6 +344,11 @@ class Engine {
 
   constructor(private readonly native: Native) {}
 
+  /** Protocol line to the host. Tests subclass Engine and capture these without stdout. */
+  protected emit(message: unknown): void {
+    emit(message)
+  }
+
   configure(message: ConfigureMessage): void {
     this.settings = message.settings
     this.paths = message.paths
@@ -356,6 +369,12 @@ class Engine {
       }
       this.ring.clear()
     }
+    // Saving settings is an explicit attempt to recover: drop the old backoff and any
+    // denied mark so the capture below opens now instead of waiting for its timer.
+    this.clearCaptureRetry()
+    this.cpalFailures = 0
+    this.captureDenied = false
+    this.captureOpenedAt = 0
     // Build the recognizers before the microphone callback starts. Loading them
     // on the audio thread makes CoreAudio drop the stream.
     this.ensureKws()
@@ -375,7 +394,7 @@ class Engine {
       // Playback just ended under a collapsed ball, or listen turned off mid-sentence.
       // Keep the phrase the user already spoke instead of dropping it with the mode.
       this.vad?.flush()
-      emit({ type: 'level', value: 0 })
+      this.emit({ type: 'level', value: 0 })
     }
     if (mode === 'wake' && previous !== 'wake' && this.kws && this.kwsStream) this.kws.reset(this.kwsStream)
     // Leaving wake stops the wake phrase from being spotted again until the next raise.
@@ -421,8 +440,8 @@ class Engine {
     const worker = this.ensureTts()
     if (!worker) {
       debug(`local id=${id} no-worker`)
-      emit({ type: 'playback', id, phase: 'start' })
-      emit({ type: 'playback', id, phase: 'end' })
+      this.emit({ type: 'playback', id, phase: 'start' })
+      this.emit({ type: 'playback', id, phase: 'end' })
       return
     }
     this.armed = { id, token }
@@ -436,11 +455,11 @@ class Engine {
       if (message.error || samples.length === 0) {
         debug(`local id=${id} error=${String(message.error ?? 'empty')} samples=${samples.length}`)
         if (message.error) fail(new Error(message.error))
-        emit({ type: 'playback', id, phase: 'start' })
-        emit({ type: 'playback', id, phase: 'end' })
+        this.emit({ type: 'playback', id, phase: 'start' })
+        this.emit({ type: 'playback', id, phase: 'end' })
         return
       }
-      emit({ type: 'playback', id, phase: 'start' })
+      this.emit({ type: 'playback', id, phase: 'start' })
       debug(`local id=${id} play samples=${samples.length} rate=${sampleRate}`)
       try {
         const line = { text, startedAt: Date.now(), endedAt: undefined as number | undefined }
@@ -451,12 +470,12 @@ class Engine {
           // The command that follows must not seed the recognizer with the speaker's own tail.
           this.ring.clear()
           if (token !== this.speakToken && !stopped) return
-          emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+          this.emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
         })
       } catch (error) {
         fail(error)
         this.ring.clear()
-        emit({ type: 'playback', id, phase: 'end' })
+        this.emit({ type: 'playback', id, phase: 'end' })
       }
     })
   }
@@ -470,7 +489,7 @@ class Engine {
     debug(`qwen id=${id} key=${apiKey.trim() ? 'yes' : 'no'} chars=${text.length}`)
     if (!apiKey.trim() || !text.trim()) {
       debug(`qwen id=${id} skipped empty`)
-      emit({ type: 'playback', id, phase: 'end' })
+      this.emit({ type: 'playback', id, phase: 'end' })
       return
     }
     const voice = this.settings?.qwenVoice ?? DEFAULT_QWEN_VOICE
@@ -490,7 +509,7 @@ class Engine {
       if (line) line.endedAt = Date.now()
       this.ring.clear()
       if (token !== this.speakToken && !stopped) return
-      emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+      this.emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
     }
 
     job = startQwenSpeech({
@@ -516,7 +535,7 @@ class Engine {
           const started = { text, startedAt: Date.now(), endedAt: undefined as number | undefined }
           line = started
           this.noteSpoken(started)
-          emit({ type: 'playback', id, phase: 'start' })
+          this.emit({ type: 'playback', id, phase: 'start' })
         }
         player.push(samples)
       },
@@ -566,7 +585,7 @@ class Engine {
     debug(`mimo id=${id} key=${apiKey.trim() ? 'yes' : 'no'} chars=${text.length}`)
     if (!apiKey.trim() || !text.trim()) {
       debug(`mimo id=${id} skipped empty`)
-      emit({ type: 'playback', id, phase: 'end' })
+      this.emit({ type: 'playback', id, phase: 'end' })
       return
     }
     const voice = this.settings?.mimoVoice ?? DEFAULT_MIMO_VOICE
@@ -585,7 +604,7 @@ class Engine {
       if (line) line.endedAt = Date.now()
       this.ring.clear()
       if (token !== this.speakToken && !stopped) return
-      emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+      this.emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
     }
 
     job = startMimoSpeech({
@@ -612,7 +631,7 @@ class Engine {
           const started = { text, startedAt: Date.now(), endedAt: undefined as number | undefined }
           line = started
           this.noteSpoken(started)
-          emit({ type: 'playback', id, phase: 'start' })
+          this.emit({ type: 'playback', id, phase: 'start' })
         }
         player.push(samples)
       },
@@ -635,7 +654,7 @@ class Engine {
         this.mimo = undefined
         if (this.armed?.id === id) this.armed = undefined
         fail(new Error(message))
-        emit({ type: 'voice-error', code: 'tts-failed', message })
+        this.emit({ type: 'voice-error', code: 'tts-failed', message })
         if (player) player.stop()
         else finish(false)
       },
@@ -664,7 +683,7 @@ class Engine {
     debug(`custom id=${id} url=${baseUrl.trim() ? 'yes' : 'no'} voice=${voice.trim() ? 'yes' : 'no'} chars=${text.length}`)
     if (!baseUrl.trim() || !voice.trim() || !text.trim()) {
       debug(`custom id=${id} skipped empty`)
-      emit({ type: 'playback', id, phase: 'end' })
+      this.emit({ type: 'playback', id, phase: 'end' })
       return
     }
     const volume = this.settings?.ttsVolume ?? DEFAULT_TTS_VOLUME
@@ -683,7 +702,7 @@ class Engine {
       if (line) line.endedAt = Date.now()
       this.ring.clear()
       if (token !== this.speakToken && !stopped) return
-      emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+      this.emit({ type: 'playback', id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
     }
 
     job = startCustomSpeech({
@@ -711,7 +730,7 @@ class Engine {
           const started = { text, startedAt: Date.now(), endedAt: undefined as number | undefined }
           line = started
           this.noteSpoken(started)
-          emit({ type: 'playback', id, phase: 'start' })
+          this.emit({ type: 'playback', id, phase: 'start' })
         }
         player.push(samples)
       },
@@ -731,7 +750,7 @@ class Engine {
         this.custom = undefined
         if (this.armed?.id === id) this.armed = undefined
         fail(new Error(message))
-        emit({ type: 'voice-error', code: 'tts-failed', message })
+        this.emit({ type: 'voice-error', code: 'tts-failed', message })
         if (player) player.stop()
         else finish(false)
       },
@@ -758,14 +777,14 @@ class Engine {
   private speakWithOfficial(id: string, text: string, token: number): void {
     debug(`official-tts id=${id} chars=${text.length}`)
     if (!text.trim()) {
-      emit({ type: 'playback', id, phase: 'end' })
+      this.emit({ type: 'playback', id, phase: 'end' })
       return
     }
     const requestId = ++this.officialSpeechSeq
     this.armed = { id, token }
     this.officialSpeech = { requestId, id, token }
     const voice = this.settings?.officialTtsVoice ?? ''
-    emit({ type: 'official-speak', requestId, id, text, ...(voice ? { voice } : {}) })
+    this.emit({ type: 'official-speak', requestId, id, text, ...(voice ? { voice } : {}) })
   }
 
   /** A PCM chunk streamed from the host's official synthesizer for one sentence. */
@@ -780,18 +799,18 @@ class Engine {
       if (active.line) active.line.endedAt = Date.now()
       this.ring.clear()
       if (this.armed?.id === active.id) this.armed = undefined
-      emit({ type: 'playback', id: active.id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
+      this.emit({ type: 'playback', id: active.id, phase: 'end', ...(stopped ? { stopped: true } : {}) })
     }
     if (kind === 'error') {
       active.ended = true
       if (this.officialSpeech === active) this.officialSpeech = undefined
       if (this.armed?.id === active.id) this.armed = undefined
       fail(new Error(message || '官方语音合成失败'))
-      emit({ type: 'voice-error', code: 'tts-failed', message: message || '官方语音合成失败' })
+      this.emit({ type: 'voice-error', code: 'tts-failed', message: message || '官方语音合成失败' })
       const player = active.player
       if (player && this.player === player) this.player = undefined
       if (player) player.stop()
-      else emit({ type: 'playback', id: active.id, phase: 'end' })
+      else this.emit({ type: 'playback', id: active.id, phase: 'end' })
       return
     }
     if (kind === 'audio' && typeof pcm16Base64 === 'string') {
@@ -817,7 +836,7 @@ class Engine {
         active.line = started
         this.noteSpoken(started)
         this.armed = undefined
-        emit({ type: 'playback', id: active.id, phase: 'start' })
+        this.emit({ type: 'playback', id: active.id, phase: 'start' })
       }
       player.push(samples)
       return
@@ -831,7 +850,7 @@ class Engine {
   private cancelOfficialSpeech(): void {
     const job = this.officialSpeech
     this.officialSpeech = undefined
-    if (job) emit({ type: 'official-speech-cancel', requestId: job.requestId })
+    if (job) this.emit({ type: 'official-speech-cancel', requestId: job.requestId })
   }
 
   stopSpeak(): void {
@@ -847,7 +866,7 @@ class Engine {
     this.player = undefined
     this.ring.clear()
     if (player) player.stop()
-    else if (armed) emit({ type: 'playback', id: armed.id, phase: 'end', stopped: true })
+    else if (armed) this.emit({ type: 'playback', id: armed.id, phase: 'end', stopped: true })
   }
 
   /** Keep the input device only while the host asked for it and a listening column can run. */
@@ -881,8 +900,13 @@ class Engine {
       this.stopMic()
       return
     }
+    // A denied microphone stays closed; only a new configure() clears this mark.
+    if (this.captureDenied) return
     const kind = this.wantsNative() ? 'native' : 'cpal'
     if (this.capture !== undefined && this.captureKind === kind) return
+    // A retry is already waiting for this source. Do not let the host's automatic
+    // `listen off` reply to `mic: false` reopen it immediately and bypass the backoff.
+    if (this.capture === undefined && this.relaunchTimer !== undefined && this.retryKind === kind) return
     this.switchMic(kind)
   }
 
@@ -901,23 +925,42 @@ class Engine {
    * switch seeds the first phrase after the native unit starts.
    */
   private switchMic(kind: 'native' | 'cpal'): void {
-    if (this.relaunchTimer) clearTimeout(this.relaunchTimer)
-    this.relaunchTimer = undefined
+    this.clearCaptureRetry()
     const capture = this.capture
     this.capture = undefined
     this.captureKind = undefined
+    this.captureOpenedAt = 0
+    this.cpalFailures = 0
     try { capture?.close() } catch (error) { fail(error) }
     if (this.micWanted()) this.startMic(kind)
   }
 
   private stopMic(): void {
-    if (this.relaunchTimer) clearTimeout(this.relaunchTimer)
-    this.relaunchTimer = undefined
+    this.clearCaptureRetry()
     const capture = this.capture
     this.capture = undefined
     this.captureKind = undefined
+    this.captureOpenedAt = 0
+    this.cpalFailures = 0
     this.ring.clear()
     try { capture?.close() } catch (error) { fail(error) }
+  }
+
+  private clearCaptureRetry(): void {
+    if (this.relaunchTimer) clearTimeout(this.relaunchTimer)
+    this.relaunchTimer = undefined
+    this.retryKind = undefined
+  }
+
+  private scheduleCaptureRetry(kind: 'native' | 'cpal', delay: number): void {
+    this.clearCaptureRetry()
+    this.retryKind = kind
+    this.relaunchTimer = setTimeout(() => {
+      this.relaunchTimer = undefined
+      this.retryKind = undefined
+      if (!this.micWanted() || this.captureDenied) return
+      this.startMic(this.wantsNative() ? 'native' : 'cpal')
+    }, delay)
   }
 
   startMic(kind: 'native' | 'cpal' = 'cpal'): void {
@@ -938,14 +981,17 @@ class Engine {
     const source = new NativeCapture(binary, this.captureDeviceId)
     this.capture = source
     this.captureKind = 'native'
+    this.captureOpenedAt = 0
     source.start({
-      onPcm: (samples) => this.onAudio(samples),
+      onPcm: (samples) => { if (this.capture === source) this.onAudio(samples) },
       onReady: ({ aec, device }) => {
+        if (this.capture !== source) return
         this.nativeReady = true
+        this.captureOpenedAt = Date.now()
         debug(`mic open source=native aec=${aec} device=${device ?? 'default'}`)
-        emit({ type: 'mic', open: true, aec, ...(device ? { device } : {}) })
+        this.emit({ type: 'mic', open: true, aec, ...(device ? { device } : {}) })
       },
-      onFailure: (reason, detail) => this.onCaptureFailure(reason, detail),
+      onFailure: (reason, detail) => { if (this.capture === source) this.onCaptureFailure(reason, detail) },
     })
   }
 
@@ -953,13 +999,16 @@ class Engine {
     const source = new CpalCapture(this.native, this.captureDeviceId)
     this.capture = source
     this.captureKind = 'cpal'
+    this.captureOpenedAt = 0
     source.start({
-      onPcm: (samples) => this.onAudio(samples),
+      onPcm: (samples) => { if (this.capture === source) this.onAudio(samples) },
       onReady: ({ aec, device }) => {
+        if (this.capture !== source) return
+        this.captureOpenedAt = Date.now()
         debug(`mic open source=cpal aec=${aec} device=${device ?? 'default'}`)
-        emit({ type: 'mic', open: true, aec, ...(device ? { device } : {}) })
+        this.emit({ type: 'mic', open: true, aec, ...(device ? { device } : {}) })
       },
-      onFailure: (reason, detail) => this.onCaptureFailure(reason, detail),
+      onFailure: (reason, detail) => { if (this.capture === source) this.onCaptureFailure(reason, detail) },
     })
   }
 
@@ -968,9 +1017,23 @@ class Engine {
     const kind = this.captureKind
     this.capture = undefined
     this.captureKind = undefined
+    this.captureOpenedAt = 0
     try { capture?.close() } catch { /* already closing */ }
-    if (reason === 'mic-denied' || kind !== 'native') {
-      emit({ type: 'mic', open: false })
+    if (reason === 'mic-denied') {
+      this.captureDenied = true
+      this.emit({ type: 'mic', open: false })
+      return
+    }
+    if (kind !== 'native') {
+      // node-cpal also backs normal wake listening and every mode once native capture
+      // is unavailable. A transient buffer or endpoint error must not silence the rest
+      // of the session: report the closed mic, then reopen with a bounded backoff.
+      this.cpalFailures = Math.min(this.cpalFailures + 1, 1000)
+      this.emit({ type: 'mic', open: false })
+      if (!this.micWanted()) return
+      const delay = captureRetryDelayMs(this.cpalFailures - 1)
+      debug(`mic retry source=cpal delay=${delay}ms failures=${this.cpalFailures} reason=${reason} detail=${detail.slice(0, 120)}`)
+      this.scheduleCaptureRetry('cpal', delay)
       return
     }
     const now = Date.now()
@@ -983,10 +1046,7 @@ class Engine {
       if (this.micWanted()) this.startMic('cpal')
       return
     }
-    this.relaunchTimer = setTimeout(() => {
-      this.relaunchTimer = undefined
-      if (this.micWanted()) this.startMic(this.wantsNative() ? 'native' : 'cpal')
-    }, 1000)
+    this.scheduleCaptureRetry('native', 1000)
   }
 
   close(): void {
@@ -1057,6 +1117,11 @@ class Engine {
 
   /** 16 kHz mono PCM from the capture source. */
   private onAudio(samples: Float32Array): void {
+    // A stream that has delivered audio for a few seconds is healthy again; the next
+    // unrelated failure starts from the short retry delay instead of the old backoff.
+    if (this.captureKind === 'cpal' && this.cpalFailures > 0 && this.captureOpenedAt > 0 && Date.now() - this.captureOpenedAt >= 5000) {
+      this.cpalFailures = 0
+    }
     this.ring.push(samples)
     if (this.mode === 'wake') {
       this.feedKeywords(samples)
@@ -1064,7 +1129,7 @@ class Engine {
     }
     if (!transcribing(this.mode)) return
     const level = this.meter.push(samples, Date.now())
-    if (level !== undefined) emit({ type: 'level', value: level })
+    if (level !== undefined) this.emit({ type: 'level', value: level })
     this.vad?.push(samples)
     // The ASR text of a short name is unreliable («下培鱼» for «大肥鱼»), so an
     // acoustic hit inside the open phrase is what makes an interjection stick.
@@ -1088,7 +1153,7 @@ class Engine {
         const cooldown = this.settings?.wakeCooldownMs ?? 1500
         if (now - this.lastWake < cooldown) continue
         this.lastWake = now
-        emit({ type: 'wake' })
+        this.emit({ type: 'wake' })
         continue
       }
       if (label !== INTERJECT_LABEL) continue
@@ -1149,7 +1214,11 @@ class Engine {
         modelConfig: {
           transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
           tokens: files.tokens,
-          numThreads: 2,
+          // One thread decodes wake audio comfortably faster than real time. With two
+          // threads ONNX Runtime's intra-op pool spin-waits between the tiny chunks:
+          // measured wake listening burned ~0.6 CPU cores with two threads versus ~0.03
+          // with one, while decode latency was practically the same. Keep this at 1.
+          numThreads: 1,
           provider: 'cpu',
           debug: 0,
         },
@@ -1210,7 +1279,7 @@ class Engine {
         this.vad = new VadEar(detector, 0.3, 0.5, (open) => {
           if (open) this.segmentMode = this.mode
           debug(`vad open=${open} mode=${this.mode} segment=${this.segmentMode}`)
-          emit({ type: 'speech', open })
+          this.emit({ type: 'speech', open })
         }, (samples) => this.enqueue(samples))
       } catch (error) {
         fail(error)
@@ -1260,7 +1329,7 @@ class Engine {
           process.stderr.write('echo dropped\n')
         } else {
           debug(`asr text mode=${meta?.mode} keyword=${meta?.keyword === true} text=${message.text.slice(0, 80)}`)
-          emit({
+          this.emit({
             type: 'utterance',
             text: message.text,
             ...(meta ? { mode: meta.mode } : {}),
@@ -1268,7 +1337,7 @@ class Engine {
           })
         }
       }
-      emit({ type: 'speech', open: false })
+      this.emit({ type: 'speech', open: false })
       this.pump()
     })
     worker.on('error', (error) => {
@@ -1314,7 +1383,7 @@ class Engine {
     this.pending.set(id, { mode: job.mode, from: job.from, to: job.to, keyword: job.keyword })
     if (this.asrBackend === 'official') {
       // The host performs speechToText.transcribe() and answers with an `asr-result`.
-      emit({
+      this.emit({
         type: 'asr-segment',
         id,
         mode: job.mode,
@@ -1349,7 +1418,7 @@ class Engine {
         process.stderr.write('echo dropped\n')
       } else {
         debug(`asr text mode=${meta?.mode} keyword=${meta?.keyword === true} text=${text.slice(0, 80)}`)
-        emit({
+        this.emit({
           type: 'utterance',
           text,
           ...(meta ? { mode: meta.mode } : {}),
@@ -1357,7 +1426,7 @@ class Engine {
         })
       }
     }
-    emit({ type: 'speech', open: false })
+    this.emit({ type: 'speech', open: false })
     this.pump()
   }
 
